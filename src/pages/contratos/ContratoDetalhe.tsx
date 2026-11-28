@@ -136,6 +136,15 @@ export default function ContratoDetalhe() {
   const [arquivoComprovante, setArquivoComprovante] = useState<File | null>(null);
   const [salvandoEvento, setSalvandoEvento] = useState(false);
   const comprovanteInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [editEventoTarget, setEditEventoTarget] = useState<RegistroParalisacao | null>(null);
+  const [eeTipo, setEeTipo] = useState<'PARALISACAO' | 'REINICIO'>('PARALISACAO');
+  const [eeData, setEeData] = useState('');
+  const [eeMotivo, setEeMotivo] = useState('');
+  const [eeAnexoAtual, setEeAnexoAtual] = useState<AnexoParalisacao | undefined>(undefined);
+  const [eeNovoArquivo, setEeNovoArquivo] = useState<File | null>(null);
+  const [salvandoEdicaoEvento, setSalvandoEdicaoEvento] = useState(false);
+
   const [previewComprovante, setPreviewComprovante] = useState<{
     nome: string;
     url: string;
@@ -265,6 +274,62 @@ export default function ContratoDetalhe() {
       );
     } finally {
       setSalvandoEvento(false);
+    }
+  };
+
+  const openEditEventoParalisacao = (ev: RegistroParalisacao) => {
+    setEditEventoTarget(ev);
+    setEeTipo(ev.tipo);
+    setEeData(ev.data);
+    setEeMotivo(ev.motivo);
+    setEeAnexoAtual(ev.anexo);
+    setEeNovoArquivo(null);
+  };
+
+  const handleSalvarEdicaoEvento = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editEventoTarget) return;
+    if (!eeData || !eeMotivo.trim()) {
+      pushToast('error', 'Informe a data e o motivo do registro.');
+      return;
+    }
+
+    setSalvandoEdicaoEvento(true);
+    try {
+      let anexoFinal = eeAnexoAtual;
+
+      if (eeNovoArquivo) {
+        const saved = await deviceStorage.saveFileToDevice(
+          eeNovoArquivo,
+          eeNovoArquivo.name
+        );
+        anexoFinal = {
+          id: saved.id,
+          nome: saved.name || eeNovoArquivo.name,
+          url: `local://${saved.id}`,
+          tamanhoBytes: saved.size,
+          tipoMime: saved.mimeType,
+        };
+      }
+
+      const atualizada = eventosContrato.map((ev) =>
+        ev.id === editEventoTarget.id
+          ? {
+              ...ev,
+              tipo: eeTipo,
+              data: eeData,
+              motivo: eeMotivo.trim(),
+              anexo: anexoFinal,
+            }
+          : ev
+      );
+
+      salvarListaEventos(atualizada);
+      setEditEventoTarget(null);
+      setEeNovoArquivo(null);
+      pushToast('success', 'Registro de paralisação/reinício atualizado.');
+    } finally {
+      setSalvandoEdicaoEvento(false);
     }
   };
 
@@ -984,14 +1049,24 @@ export default function ContratoDetalhe() {
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleExcluirEvento(ev.id)}
-                    className="self-start sm:self-center p-1.5 text-slate-400 hover:text-red-600 rounded"
-                    aria-label="Excluir registro"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1 self-start sm:self-center">
+                    <button
+                      type="button"
+                      onClick={() => openEditEventoParalisacao(ev)}
+                      className="p-1.5 text-slate-400 hover:text-[#004A8F] rounded"
+                      aria-label="Editar registro"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExcluirEvento(ev.id)}
+                      className="p-1.5 text-slate-400 hover:text-red-600 rounded"
+                      aria-label="Excluir registro"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))
             )}
@@ -1436,6 +1511,111 @@ export default function ContratoDetalhe() {
                   className="px-4 py-2 text-sm font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
                 >
                   Salvar Alterações
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editEventoTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-lg max-w-xl w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h2 className="text-base font-bold text-slate-900">
+                Editar Registro de Paralisação / Reinício
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditEventoTarget(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSalvarEdicaoEvento} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Tipo *</label>
+                  <select
+                    value={eeTipo}
+                    onChange={(e) =>
+                      setEeTipo(e.target.value as 'PARALISACAO' | 'REINICIO')
+                    }
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                  >
+                    <option value="PARALISACAO">Paralisação</option>
+                    <option value="REINICIO">Reinício</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Data *</label>
+                  <input
+                    required
+                    type="date"
+                    value={eeData}
+                    onChange={(e) => setEeData(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Motivo / Justificativa *
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={eeMotivo}
+                  onChange={(e) => setEeMotivo(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-600">
+                  Comprovante (PDF / Imagem)
+                </label>
+                {eeAnexoAtual && !eeNovoArquivo && (
+                  <div className="flex items-center justify-between text-xs bg-slate-50 border border-slate-200 rounded px-3 py-2">
+                    <span className="truncate text-slate-700">Atual: {eeAnexoAtual.nome}</span>
+                    <button
+                      type="button"
+                      onClick={() => setEeAnexoAtual(undefined)}
+                      className="text-red-600 hover:underline ml-3 shrink-0"
+                    >
+                      Remover anexo
+                    </button>
+                  </div>
+                )}
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/*"
+                  onChange={(e) => setEeNovoArquivo(e.target.files?.[0] ?? null)}
+                  className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditEventoTarget(null)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={salvandoEdicaoEvento}
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50"
+                >
+                  {salvandoEdicaoEvento ? 'Salvando...' : 'Salvar Alterações'}
                 </button>
               </div>
             </form>
