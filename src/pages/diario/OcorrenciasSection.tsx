@@ -79,7 +79,7 @@ function descreverClausulasExpressasRdo(ocorrencia: OcorrenciaRdo): string[] {
 function montarTextoNotificacaoRdo(
   ocorrencia: OcorrenciaRdo,
   diario: DiarioObra,
-  contrato: Contrato,
+  contrato: Contrato | undefined,
   documentosContrato: Documento[]
 ): string {
   const docsRelevantes = documentosContrato.filter((d) =>
@@ -127,7 +127,7 @@ function montarTextoNotificacaoRdo(
       );
     } else {
       linhasClausulas.push(
-        `• Referência documental [${doc.tipo} — ${doc.nome}]: documento integrante do ajuste (sem texto legível extraído automaticamente do arquivo, aplicando-se as disposições expressas acima).`
+        `• Referência documental [${doc.tipo} — ${doc.nome}]: documento integrante do ajuste (aplicando-se as disposições expressas acima).`
       );
     }
 
@@ -148,14 +148,14 @@ function montarTextoNotificacaoRdo(
   ].join('\n');
 
   const blocoConsequencias = [
-    'O não atendimento no prazo estipulado ou a reincidência sujeitará a contratada às sanções previstas no Contrato, no Termo de Referência e na legislação aplicável (como advertência, multa contratual, glosa de serviços não executados ou irregulares, retenção/apuração de responsabilidades e demais sanções cabíveis).',
+    'O não atendimento no prazo estipulado ou a reincidência sujeitará a contratada às penalidades previstas no Contrato, no Termo de Referência e na legislação aplicável (como advertência, multa contratual, glosa de serviços não executados ou irregulares, retenção/apuração de responsabilidades e demais sanções cabíveis).',
     ...Array.from(new Set(linhasConsequenciaExtra)).slice(0, 3),
   ].join('\n');
 
   return [
     `NOTIFICAÇÃO À CONTRATADA — RDO ${diario.data}`,
-    `Contrato: ${contrato.numero}`,
-    `Contratada: ${contrato.contratada}`,
+    `Contrato: ${contrato?.numero ?? 'N/I'}`,
+    `Contratada: ${contrato?.contratada ?? 'N/I'}`,
     `Natureza da ocorrência: ${ocorrencia.tipo} | Criticidade: ${ocorrencia.criticidade}`,
     '',
     '1. FATO CONSTATADO EM CAMPO:',
@@ -177,8 +177,8 @@ function gerarProximoCodigoNcLocal(ncs: Array<{ codigo: string }>): string {
   const prefixo = `NC-${ano}-`;
   let maiorSeq = 0;
 
-  for (const item of ncs) {
-    if (item.codigo.startsWith(prefixo)) {
+  for (const item of ncs ?? []) {
+    if (item?.codigo?.startsWith(prefixo)) {
       const num = Number.parseInt(item.codigo.slice(prefixo.length), 10);
       if (!Number.isNaN(num) && num > maiorSeq) {
         maiorSeq = num;
@@ -196,17 +196,18 @@ function mapGravidade(criticidade: OcorrenciaRdo['criticidade']): GravidadeNC {
   return 'BAIXA';
 }
 
-export default function OcorrenciasSection({
-  diario,
-  contrato,
-  locked,
-}: {
-  diario: DiarioObra;
-  contrato: Contrato;
-  locked: boolean;
+export default function OcorrenciasSection(props: {
+  diario?: DiarioObra;
+  rdo?: DiarioObra;
+  contrato?: Contrato;
+  locked?: boolean;
+  readOnly?: boolean;
 }) {
   const { db, updateDiario, addNaoConformidade, pushToast } = useFiscalStore();
   const navigate = useNavigate();
+
+  const diarioAtual = props.diario ?? props.rdo;
+  const locked = Boolean(props.locked ?? props.readOnly);
 
   const [tipo, setTipo] = useState<OcorrenciaRdo['tipo']>('SEGURANCA');
   const [criticidade, setCriticidade] = useState<OcorrenciaRdo['criticidade']>('ALTA');
@@ -217,7 +218,19 @@ export default function OcorrenciasSection({
   } | null>(null);
   const [ocorrenciaParaExcluir, setOcorrenciaParaExcluir] = useState<OcorrenciaRdo | null>(null);
 
-  const docsContrato = db.documentos.filter((d) => d.contratoId === contrato.id);
+  if (!diarioAtual) {
+    return null;
+  }
+
+  const contratoAtual =
+    props.contrato ??
+    (db.contratos ?? []).find((c) => c.id === diarioAtual.contratoId);
+
+  const docsContrato = contratoAtual
+    ? (db.documentos ?? []).filter((d) => d.contratoId === contratoAtual.id)
+    : [];
+
+  const ocorrenciasLista = diarioAtual.ocorrencias ?? [];
 
   const handleAddOcorrencia = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -231,8 +244,8 @@ export default function OcorrenciasSection({
       gerouNc: false,
     };
 
-    await updateDiario(diario.id, {
-      ocorrencias: [...diario.ocorrencias, nova],
+    await updateDiario(diarioAtual.id, {
+      ocorrencias: [...ocorrenciasLista, nova],
     });
     setDescricao('');
     pushToast('success', 'Ocorrência registrada no RDO.');
@@ -240,15 +253,20 @@ export default function OcorrenciasSection({
 
   const handleRemoverOcorrencia = async (ocId: string) => {
     if (locked) return;
-    await updateDiario(diario.id, {
-      ocorrencias: diario.ocorrencias.filter((o) => o.id !== ocId),
+    await updateDiario(diarioAtual.id, {
+      ocorrencias: ocorrenciasLista.filter((o) => o.id !== ocId),
     });
     setOcorrenciaParaExcluir(null);
     pushToast('info', 'Ocorrência removida do RDO.');
   };
 
   const handleGerarNotificacaoENc = async (oc: OcorrenciaRdo) => {
-    const textoNotificacao = montarTextoNotificacaoRdo(oc, diario, contrato, docsContrato);
+    const textoNotificacao = montarTextoNotificacaoRdo(
+      oc,
+      diarioAtual,
+      contratoAtual,
+      docsContrato
+    );
 
     let ncIdVinculada = oc.ncId;
     if (!oc.gerouNc) {
@@ -256,13 +274,13 @@ export default function OcorrenciasSection({
         .toISOString()
         .slice(0, 10);
       const criada = await addNaoConformidade({
-        codigo: gerarProximoCodigoNcLocal(db.naoConformidades),
-        contratoId: contrato.id,
+        codigo: gerarProximoCodigoNcLocal(db.naoConformidades ?? []),
+        contratoId: diarioAtual.contratoId,
         titulo: `${oc.tipo} — ${oc.descricao.slice(0, 80)}`,
         origem: 'RDO',
         gravidade: mapGravidade(oc.criticidade),
         status: 'ABERTA',
-        dataRegistro: diario.data,
+        dataRegistro: diarioAtual.data,
         dataLimite,
         descricao: oc.descricao,
         textoNotificacao,
@@ -271,16 +289,16 @@ export default function OcorrenciasSection({
         historico: [
           {
             id: `h-${Date.now()}`,
-            data: diario.data,
-            usuario: db.configuracoes.fiscalPadrao,
-            descricao: `NC gerada automaticamente por ocorrência ${oc.criticidade} no RDO de ${formatDateBR(diario.data)}.`,
+            data: diarioAtual.data,
+            usuario: db.configuracoes?.fiscalPadrao ?? 'Fiscal',
+            descricao: `NC gerada automaticamente por ocorrência ${oc.criticidade} no RDO de ${formatDateBR(diarioAtual.data)}.`,
           },
         ],
       });
       ncIdVinculada = criada.id;
 
-      await updateDiario(diario.id, {
-        ocorrencias: diario.ocorrencias.map((item) =>
+      await updateDiario(diarioAtual.id, {
+        ocorrencias: ocorrenciasLista.map((item) =>
           item.id === oc.id ? { ...item, gerouNc: true, ncId: criada.id } : item
         ),
       });
@@ -356,12 +374,12 @@ export default function OcorrenciasSection({
       )}
 
       <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
-        {diario.ocorrencias.length === 0 ? (
+        {ocorrenciasLista.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
             Nenhuma ocorrência registrada neste RDO.
           </div>
         ) : (
-          diario.ocorrencias.map((oc) => (
+          ocorrenciasLista.map((oc) => (
             <div key={oc.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -418,7 +436,7 @@ export default function OcorrenciasSection({
               <div className="flex items-center gap-2">
                 <FileText className="w-4 h-4 text-[#004A8F]" />
                 <h3 className="text-base font-semibold text-slate-900">
-                  Notificação Gerada — RDO {formatDateBR(diario.data)}
+                  Notificação Gerada — RDO {formatDateBR(diarioAtual.data)}
                 </h3>
               </div>
               <button
