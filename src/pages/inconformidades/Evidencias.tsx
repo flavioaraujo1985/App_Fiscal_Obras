@@ -7,16 +7,66 @@ import { useFiscalStore } from '../../store/useFiscalStore';
 import type { Evidencia, NaoConformidade, TipoEvidencia } from '../../types';
 import { formatDateBR } from '../../utils/engineering';
 
+type OpcaoTipoEvidencia = TipoEvidencia | 'DOCUMENTO';
+
+const OPCOES_TIPO: OpcaoTipoEvidencia[] = [
+  'FOTO',
+  'DOCUMENTO',
+  'PDF',
+  'ATA',
+  'OFICIO',
+  'MEMORIAL',
+  'VIDEO',
+  'OUTROS',
+];
+
+const ACCEPT_POR_TIPO: Record<OpcaoTipoEvidencia, string> = {
+  FOTO: 'image/*',
+  DOCUMENTO: '.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,application/pdf',
+  PDF: '.pdf,application/pdf',
+  ATA: '.pdf,.doc,.docx,.txt,application/pdf',
+  OFICIO: '.pdf,.doc,.docx,.txt,application/pdf',
+  MEMORIAL: '.pdf,.doc,.docx,.xls,.xlsx,.txt,application/pdf',
+  VIDEO: 'video/*',
+  OUTROS: 'image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt',
+};
+
+function normalizarTipoParaSalvar(
+  opcao: OpcaoTipoEvidencia,
+  personalizado: string
+): { tipo: TipoEvidencia; tipoPersonalizado?: string } {
+  if (opcao === 'DOCUMENTO') {
+    return {
+      tipo: 'OUTROS',
+      tipoPersonalizado: personalizado.trim() ? personalizado.trim().toUpperCase() : 'DOCUMENTO',
+    };
+  }
+  return {
+    tipo: opcao,
+    tipoPersonalizado: opcao === 'OUTROS' ? personalizado.trim().toUpperCase() : undefined,
+  };
+}
+
+function tipoInicialParaEdicao(ev: Evidencia): {
+  opcao: OpcaoTipoEvidencia;
+  personalizado: string;
+} {
+  if (ev.tipo === 'OUTROS' && ev.tipoPersonalizado?.toUpperCase() === 'DOCUMENTO') {
+    return { opcao: 'DOCUMENTO', personalizado: '' };
+  }
+  return { opcao: ev.tipo, personalizado: ev.tipoPersonalizado ?? '' };
+}
+
 export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
   const { addNcEvidencia, updateNcEvidencia, deleteNcEvidencia } = useFiscalStore();
-  const [tipo, setTipo] = useState<TipoEvidencia>('FOTO');
+  const [tipo, setTipo] = useState<OpcaoTipoEvidencia>('FOTO');
   const [tipoPersonalizado, setTipoPersonalizado] = useState('');
   const [descricao, setDescricao] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTipo, setEditTipo] = useState<TipoEvidencia>('FOTO');
+  const [editTipo, setEditTipo] = useState<OpcaoTipoEvidencia>('FOTO');
   const [editTipoPersonalizado, setEditTipoPersonalizado] = useState('');
   const [editDescricao, setEditDescricao] = useState('');
   const [editData, setEditData] = useState('');
@@ -42,9 +92,10 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
         const stored = await deviceStorage.saveFileToDevice(selectedFile);
         url = stored.url;
       }
+      const normalizado = normalizarTipoParaSalvar(tipo, tipoPersonalizado);
       await addNcEvidencia(nc.id, {
-        tipo,
-        tipoPersonalizado: tipo === 'OUTROS' ? tipoPersonalizado.trim().toUpperCase() : undefined,
+        tipo: normalizado.tipo,
+        tipoPersonalizado: normalizado.tipoPersonalizado,
         descricao: descricao.trim(),
         url,
         data: new Date().toISOString().slice(0, 10),
@@ -58,9 +109,10 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
   };
 
   const startEdit = (ev: Evidencia) => {
+    const inicial = tipoInicialParaEdicao(ev);
     setEditingId(ev.id);
-    setEditTipo(ev.tipo);
-    setEditTipoPersonalizado(ev.tipoPersonalizado ?? '');
+    setEditTipo(inicial.opcao);
+    setEditTipoPersonalizado(inicial.personalizado);
     setEditDescricao(ev.descricao);
     setEditData(ev.data);
     setEditFile(null);
@@ -77,10 +129,10 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
         const stored = await deviceStorage.saveFileToDevice(editFile);
         url = stored.url;
       }
+      const normalizado = normalizarTipoParaSalvar(editTipo, editTipoPersonalizado);
       await updateNcEvidencia(nc.id, ev.id, {
-        tipo: editTipo,
-        tipoPersonalizado:
-          editTipo === 'OUTROS' ? editTipoPersonalizado.trim().toUpperCase() : undefined,
+        tipo: normalizado.tipo,
+        tipoPersonalizado: normalizado.tipoPersonalizado,
         descricao: editDescricao.trim(),
         data: editData,
         url,
@@ -108,15 +160,15 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
             <select
               value={tipo}
               onChange={(e) => {
-                const novoTipo = e.target.value as TipoEvidencia;
+                const novoTipo = e.target.value as OpcaoTipoEvidencia;
                 setTipo(novoTipo);
-                if (novoTipo !== 'OUTROS') {
+                if (novoTipo !== 'OUTROS' && novoTipo !== 'DOCUMENTO') {
                   setTipoPersonalizado('');
                 }
               }}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
             >
-              {(['FOTO', 'VIDEO', 'PDF', 'ATA', 'OFICIO', 'MEMORIAL', 'OUTROS'] as const).map((t) => (
+              {OPCOES_TIPO.map((t) => (
                 <option key={t} value={t}>
                   {t}
                 </option>
@@ -142,18 +194,29 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
               required
               value={descricao}
               onChange={(e) => setDescricao(e.target.value)}
-              placeholder="Ex: Registro fotográfico pós-correção da alvenaria"
+              placeholder={
+                tipo === 'DOCUMENTO'
+                  ? 'Ex: ART recolhida, ofício ou relatório técnico'
+                  : 'Ex: Registro fotográfico pós-correção da alvenaria'
+              }
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-500 mb-1">Arquivo no Celular</label>
+            <label className="block text-xs text-slate-500 mb-1">
+              {tipo === 'DOCUMENTO' ? 'Documento no Dispositivo' : 'Arquivo no Celular'}
+            </label>
             <input
               type="file"
-              accept="image/*,video/*,.pdf"
+              accept={ACCEPT_POR_TIPO[tipo]}
               onChange={handleFile}
               className="w-full text-xs text-slate-600"
             />
+            {selectedFile && (
+              <p className="text-[11px] text-slate-500 truncate mt-1">
+                Selecionado: {selectedFile.name}
+              </p>
+            )}
           </div>
         </div>
         <div className="flex justify-end">
@@ -178,7 +241,9 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
             const isEditing = editingId === ev.id;
             const rotuloTipo =
               ev.tipo === 'OUTROS' && ev.tipoPersonalizado
-                ? `OUTROS (${ev.tipoPersonalizado})`
+                ? ev.tipoPersonalizado.toUpperCase() === 'DOCUMENTO'
+                  ? 'DOCUMENTO'
+                  : `OUTROS (${ev.tipoPersonalizado})`
                 : ev.tipo;
 
             return (
@@ -198,21 +263,19 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
                         <select
                           value={editTipo}
                           onChange={(e) => {
-                            const novoTipo = e.target.value as TipoEvidencia;
+                            const novoTipo = e.target.value as OpcaoTipoEvidencia;
                             setEditTipo(novoTipo);
-                            if (novoTipo !== 'OUTROS') {
+                            if (novoTipo !== 'OUTROS' && novoTipo !== 'DOCUMENTO') {
                               setEditTipoPersonalizado('');
                             }
                           }}
                           className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
                         >
-                          {(['FOTO', 'VIDEO', 'PDF', 'ATA', 'OFICIO', 'MEMORIAL', 'OUTROS'] as const).map(
-                            (t) => (
-                              <option key={t} value={t}>
-                                {t}
-                              </option>
-                            )
-                          )}
+                          {OPCOES_TIPO.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
                         </select>
                       </div>
                       <div>
@@ -254,7 +317,7 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
                       </label>
                       <input
                         type="file"
-                        accept="image/*,video/*,.pdf"
+                        accept={ACCEPT_POR_TIPO[editTipo]}
                         onChange={(e) => setEditFile(e.target.files?.[0] ?? null)}
                         className="w-full text-xs text-slate-600"
                       />
