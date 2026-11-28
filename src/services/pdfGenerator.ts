@@ -183,11 +183,11 @@ async function drawFotosBlock(
     doc.text('DATA / HORA E COORDENADAS GPS:', infoX, infoY);
     doc.setFont('courier', 'normal');
     doc.setTextColor(15, 23, 42);
-    doc.text(
-      `${formatDateTimeBR(f.dataHora)} · ${f.latitude.toFixed(5)}, ${f.longitude.toFixed(5)}`,
-      infoX,
-      infoY + 4
-    );
+    const coordsText =
+      f.latitude || f.longitude
+        ? `${f.latitude.toFixed(5)}, ${f.longitude.toFixed(5)}`
+        : 'GPS não informado';
+    doc.text(`${formatDateTimeBR(f.dataHora)} · ${coordsText}`, infoX, infoY + 4);
     infoY += 9;
 
     doc.setFont('helvetica', 'bold');
@@ -289,7 +289,6 @@ function desenharParagrafosJustificados(
       continue;
     }
 
-    // Passa o parágrafo inteiro para o jsPDF justificar automaticamente todas as linhas exceto a última
     doc.text(limpo, x, cursorY, {
       align: 'justify',
       maxWidth,
@@ -361,6 +360,45 @@ function enriquecerTextoNotificacaoComClausulas(
     '4. CONSEQUÊNCIAS E SANÇÕES CABÍVEIS:',
     'O descumprimento no prazo estipulado, a inexecução parcial/total ou a reincidência sujeitará a contratada às sanções previstas no Contrato, no Termo de Referência e na legislação aplicável, incluindo advertência, multa contratual, glosa de serviços irregulares ou não executados, retenção/bloqueio de medição ou pagamento e demais penalidades cabíveis.',
   ].join('\n');
+}
+
+function extrairFotosEvidenciaNc(nc: NaoConformidade, contrato: Contrato): FotoPdfItem[] {
+  const evidencias = Array.isArray(nc.evidencias) ? nc.evidencias : [];
+  const fotos: FotoPdfItem[] = [];
+
+  for (let i = 0; i < evidencias.length; i += 1) {
+    const ev = evidencias[i] as unknown as Record<string, unknown>;
+    const tipoStr = String(ev.tipo ?? ev.categoria ?? '').toUpperCase();
+    const urlCandidate = String(
+      ev.url ?? ev.imagemUrl ?? ev.fotoUrl ?? ev.arquivoUrl ?? ev.previewUrl ?? ''
+    ).trim();
+
+    const pareceImagem =
+      Boolean(urlCandidate) &&
+      (tipoStr.includes('FOTO') ||
+        tipoStr.includes('IMAGEM') ||
+        tipoStr.includes('EVIDENCIA') ||
+        /^data:image\/|^blob:|^https?:\/\/.*\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(urlCandidate) ||
+        isLocalFileUrl(urlCandidate));
+
+    if (!pareceImagem) continue;
+
+    fotos.push({
+      id: String(ev.id ?? `ev-foto-${i}`),
+      url: urlCandidate,
+      categoria: String(ev.categoria ?? ev.tipo ?? 'EVIDÊNCIA DE NC'),
+      descricao: String(
+        ev.descricao ?? ev.observacao ?? ev.titulo ?? `Evidência fotográfica da ${nc.codigo}.`
+      ),
+      dataHora: String(ev.dataHora ?? ev.data ?? nc.dataRegistro ?? new Date().toISOString()),
+      latitude: Number(ev.latitude ?? 0) || 0,
+      longitude: Number(ev.longitude ?? 0) || 0,
+      origem: `Notificação ${nc.codigo}`,
+      contratoNumero: contrato.numero,
+    });
+  }
+
+  return fotos;
 }
 
 interface SignerField {
@@ -779,6 +817,16 @@ export async function gerarPdfNotificacaoNC(params: {
 
   desenharParagrafosJustificados(doc, textoNotificacao, 17, y + 6.5, maxTextWidth, lineHeight);
   y += notifBoxH + 8;
+
+  const fotosEvidencia = extrairFotosEvidenciaNc(nc, contrato);
+  if (fotosEvidencia.length > 0) {
+    y = await drawFotosBlock(
+      doc,
+      y,
+      fotosEvidencia,
+      'EVIDÊNCIAS FOTOGRÁFICAS DA NÃO CONFORMIDADE'
+    );
+  }
 
   if (nc.planoAcao) {
     if (y > 235) {
