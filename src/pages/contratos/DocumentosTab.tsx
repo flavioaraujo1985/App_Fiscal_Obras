@@ -23,12 +23,21 @@ const TIPOS_DOC: TipoDocumento[] = [
   'OFICIO',
 ];
 
+function pareceTextoLegivel(trecho: string): boolean {
+  const limpo = trecho.trim();
+  if (limpo.length < 15) return false;
+  const caracteresSimbolos = limpo.replace(/[A-Za-zÀ-ÿ0-9\s.,;:/()-ºª°§–—%-]/g, '').length;
+  if (caracteresSimbolos > 2) return false;
+  const palavras = limpo.match(/[A-Za-zÀ-ÿ]{3,}/g) ?? [];
+  return palavras.length >= 3;
+}
+
 function extrairClausulasSimples(texto: string): string[] {
   if (!texto.trim()) return [];
   const linhas = texto
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter(Boolean);
+    .filter(pareceTextoLegivel);
 
   const encontradas = linhas.filter((linha) =>
     /^(cl[aá]usula|item|subcl[aá]usula|se[cç][aã]o|art\.?|par[aá]grafo)/i.test(linha)
@@ -40,11 +49,13 @@ function extrairClausulasSimples(texto: string): string[] {
   return texto
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length > 25)
+    .filter(pareceTextoLegivel)
     .slice(0, 15);
 }
 
-async function lerConteudoDocumento(file: File): Promise<{ textoExtraido?: string; clausulas?: string[] }> {
+async function lerConteudoDocumento(
+  file: File
+): Promise<{ textoExtraido?: string; clausulas?: string[] }> {
   try {
     if (file.type.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(file.name)) {
       const texto = await file.text();
@@ -65,14 +76,13 @@ async function lerConteudoDocumento(file: File): Promise<{ textoExtraido?: strin
           bruto += String.fromCharCode(code);
         }
       }
-      const matches = bruto.match(/\(([^()]{4,240})\)/g) ?? [];
-      const textoPdf = matches
+      const matches = bruto.match(/\(([^()]{6,240})\)/g) ?? [];
+      const linhasLegiveis = matches
         .map((m) => m.slice(1, -1).replace(/\\[nr()]/g, ' ').trim())
-        .filter((t) => /[A-Za-zÀ-ÿ]{3,}/.test(t))
-        .join('\n')
-        .slice(0, 20000);
+        .filter(pareceTextoLegivel);
 
-      if (textoPdf.trim()) {
+      if (linhasLegiveis.length > 0) {
+        const textoPdf = linhasLegiveis.join('\n').slice(0, 20000);
         return {
           textoExtraido: textoPdf,
           clausulas: extrairClausulasSimples(textoPdf),
@@ -80,7 +90,7 @@ async function lerConteudoDocumento(file: File): Promise<{ textoExtraido?: strin
       }
     }
   } catch {
-    // Em PDFs escaneados/criptografados ou imagens, segue sem bloquear o salvamento
+    // Em PDFs compactados ou digitalizados, segue sem gravar lixo
   }
 
   return {};
@@ -323,104 +333,4 @@ export default function DocumentosTab({ contrato }: { contrato: Contrato }) {
                         className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded"
                       />
                     </div>
-                    <div className="flex items-center justify-end gap-1.5">
-                      <label className="px-2 py-1.5 text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-300 rounded cursor-pointer hover:bg-slate-100 truncate max-w-[110px]">
-                        <span>{editFile ? editFile.name : 'Trocar arq.'}</span>
-                        <input
-                          type="file"
-                          onChange={(e) => setEditFile(e.target.files?.[0] ?? null)}
-                          className="hidden"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        disabled={savingEdit}
-                        onClick={() => void handleSaveEdit(d)}
-                        className="p-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100"
-                        aria-label="Salvar documento"
-                      >
-                        <Check className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        className="p-1.5 text-slate-500 bg-slate-50 border border-slate-200 rounded hover:bg-slate-100"
-                        aria-label="Cancelar"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <FileText className="w-4 h-4 text-[#004A8F] shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-slate-900 truncate">{d.nome}</div>
-                        <div className="text-xs text-slate-500">
-                          {d.tipo} · {formatDateBR(d.dataUpload)}
-                          {d.tamanho ? ` · ${d.tamanho}` : ''}
-                          {d.clausulas && d.clausulas.length > 0
-                            ? ` · ${d.clausulas.length} cláusula(s) mapeada(s)`
-                            : ''}
-                          {isLocalFileUrl(d.url) ? ' · Salvo no dispositivo' : ''}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {isLocalFileUrl(d.url) && (
-                        <button
-                          type="button"
-                          onClick={() => void deviceStorage.downloadStoredFile(d.url, d.nome)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Baixar</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => startEdit(d)}
-                        className="p-1.5 text-slate-400 hover:text-[#004A8F] rounded"
-                        aria-label="Editar documento"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDocToDelete(d)}
-                        className="p-1.5 text-slate-400 hover:text-red-600 rounded"
-                        aria-label="Excluir documento"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      <ConfirmDialog
-        open={Boolean(docToDelete)}
-        destructive
-        title="Excluir Documento"
-        description={
-          docToDelete
-            ? `Tem certeza que deseja excluir o documento "${docToDelete.nome}"? Se houver arquivo salvo no dispositivo, ele também será removido.`
-            : ''
-        }
-        confirmLabel="Excluir Documento"
-        onCancel={() => setDocToDelete(null)}
-        onConfirm={async () => {
-          if (docToDelete) {
-            await deleteDocumento(docToDelete.id);
-          }
-          setDocToDelete(null);
-        }}
-      />
-    </div>
-  );
-}
+                    <div className="flex items-center justify-end gap-1
