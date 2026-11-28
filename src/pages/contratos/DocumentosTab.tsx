@@ -25,13 +25,24 @@ const TIPOS_DOC: TipoDocumento[] = [
 
 function pareceTextoLegivel(trecho: string): boolean {
   const limpo = trecho.trim();
-  if (limpo.length < 15) return false;
-  const caracteresSimbolos = limpo.replace(/[A-Za-zÀ-ÿ0-9\s.,;:/()-ºª°§–—%-]/g, '').length;
-  if (caracteresSimbolos > 2) return false;
-  const palavras = limpo.match(/[A-Za-zÀ-ÿ]{3,}/g) ?? [];
-  return palavras.length >= 3;
-}
+  if (limpo.length < 20) return false;
 
+  // Bloqueia trechos com caracteres típicos de fluxo comprimido/codificado ou código
+  if (/[|~{}\[\]^`\\=<>_*#@$%&]/.test(limpo)) return false;
+
+  const palavras = limpo.match(/[A-Za-zÀ-ÿ]{3,}/g) ?? [];
+  if (palavras.length < 4) return false;
+
+  const letrasEEspacos = (limpo.match(/[A-Za-zÀ-ÿ\s]/g) ?? []).length;
+  const proporcaoTexto = letrasEEspacos / limpo.length;
+  if (proporcaoTexto < 0.82) return false;
+
+  // Exige pelo menos uma palavra típica de texto em português (evita strings aleatórias como "TKIrgRG4")
+  const palavrasComunsPt =
+    /\b(de|da|do|das|dos|para|com|por|em|que|ao|aos|na|no|nas|nos|se|ou|e|as|os|um|uma|clausula|cláusula|contrato|contratada|contratante|prazo|servicos|serviços|obra|obras|obrigacoes|obrigações|multa|sancoes|sanções|artigo|item|execucao|execução|fiscalizacao|fiscalização|pagamento|descumprimento|termo|referencia|referência)\b/i;
+
+  return palavrasComunsPt.test(limpo);
+}
 function extrairClausulasSimples(texto: string): string[] {
   if (!texto.trim()) return [];
   const linhas = texto
