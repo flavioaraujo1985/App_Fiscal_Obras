@@ -44,9 +44,8 @@ interface DocumentoEvidenciaPdfItem {
   descricao: string;
   data: string;
   referenciaArquivo: string;
+  localFileId?: string;
   nomeArquivo?: string;
-  mimeType?: string;
-  conteudoTexto?: string;
 }
 
 async function loadImageForPdf(
@@ -418,26 +417,6 @@ function extrairFotosEvidenciaNc(nc: NaoConformidade, contrato: Contrato): FotoP
   return fotos;
 }
 
-async function extrairConteudoTextoDeBlob(blob: Blob): Promise<string | undefined> {
-  try {
-    const isTextLike =
-      blob.type.startsWith('text/') ||
-      /json|xml|csv|javascript|typescript|markdown/i.test(blob.type);
-
-    if (isTextLike || blob.size <= 250_000) {
-      const rawText = await blob.text();
-      const printable = rawText.replace(/[^\x20-\x7E\xA0-\xFF\r\n\t]/g, ' ').trim();
-      const compact = printable.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n');
-      if (compact.length > 0) {
-        return compact.length > 3500 ? `${compact.slice(0, 3500)}\n\n[...conteúdo truncado...]` : compact;
-      }
-    }
-  } catch {
-    // Ignora falhas de leitura de conteúdo binário
-  }
-  return undefined;
-}
-
 async function extrairDocumentosEvidenciaNc(
   nc: NaoConformidade
 ): Promise<DocumentoEvidenciaPdfItem[]> {
@@ -479,18 +458,14 @@ async function extrairDocumentosEvidenciaNc(
         : 'Registro sem arquivo anexado';
 
     let nomeArquivo: string | undefined;
-    let mimeType: string | undefined;
-    let conteudoTexto: string | undefined;
 
     if (localId) {
       try {
         const stored = await deviceStorage.getFile(localId);
         if (stored) {
           nomeArquivo = stored.name || localId;
-          mimeType = stored.blob.type || 'application/octet-stream';
           const kb = (stored.blob.size / 1024).toFixed(1);
-          referenciaArquivo = `${nomeArquivo} (${kb} KB)`;
-          conteudoTexto = await extrairConteudoTextoDeBlob(stored.blob);
+          referenciaArquivo = `${nomeArquivo} (${kb} KB) — Arquivo complementar`;
         }
       } catch {
         // Mantém referência local padrão
@@ -503,9 +478,8 @@ async function extrairDocumentosEvidenciaNc(
       descricao: String(ev.descricao ?? ev.observacao ?? ev.titulo ?? 'Documento anexado').trim(),
       data: String(ev.data ?? ev.dataHora ?? nc.dataRegistro ?? ''),
       referenciaArquivo,
+      localFileId: localId || undefined,
       nomeArquivo,
-      mimeType,
-      conteudoTexto,
     });
   }
 
@@ -544,46 +518,32 @@ function drawDocumentosBlock(
     ]),
   });
 
-  y = getLastTableY(doc, y + 24);
+  return getLastTableY(doc, y + 24) + 8;
+}
 
-  const anexosComConteudo = documentos.filter((d) => Boolean(d.conteudoTexto));
-  if (anexosComConteudo.length > 0) {
-    for (let idx = 0; idx < anexosComConteudo.length; idx += 1) {
-      const item = anexosComConteudo[idx];
-      const linhas = doc.splitTextToSize(item.conteudoTexto ?? '', 176) as string[];
-      const boxH = Math.min(95, Math.max(22, linhas.length * 3.8 + 12));
-
-      y += 6;
-      if (y + boxH > 276) {
-        doc.addPage();
-        y = 20;
-      }
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9);
-      doc.setTextColor(0, 74, 143);
-      doc.text(
-        `CONTEÚDO DO ANEXO · ${item.nomeArquivo || item.tipoRotulo} (${item.descricao || 'Sem descrição'})`,
-        14,
-        y
-      );
-      y += 3;
-
-      doc.setFillColor(248, 250, 252);
-      doc.setDrawColor(203, 213, 225);
-      doc.roundedRect(14, y, 182, boxH, 1.5, 1.5, 'FD');
-
-      doc.setFont('courier', 'normal');
-      doc.setFontSize(7.5);
-      doc.setTextColor(15, 23, 42);
-      const linhasVisiveis = linhas.slice(0, Math.floor((boxH - 8) / 3.8));
-      doc.text(linhasVisiveis, 17, y + 5);
-
-      y += boxH;
+async function baixarArquivosComplementares(
+  documentos: DocumentoEvidenciaPdfItem[],
+  codigoNc: string
+): Promise<void> {
+  for (let i = 0; i < documentos.length; i += 1) {
+    const d = documentos[i];
+    if (!d.localFileId) continue;
+    try {
+      const stored = await deviceStorage.getFile(d.localFileId);
+      if (!stored) continue;
+      const objectUrl = URL.createObjectURL(stored.blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download =
+        stored.name || `anexo-${codigoNc}-${(i + 1).toString().padStart(2, '0')}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    } catch {
+      // Ignora falha individual ao baixar anexo complementar
     }
   }
-
-  return y + 8;
 }
 
 interface SignerField {
@@ -1075,6 +1035,9 @@ export async function gerarPdfNotificacaoNC(params: {
   );
 
   await saveAndDownloadPdf(doc, `notificacao-${nc.codigo}.pdf`);
+  if (documentosEvidencia.length > 0) {
+    await baixarArquivosComplementares(documentosEvidencia, nc.codigo);
+  }
 }
 
 export async function gerarPdfGefispag(params: {
