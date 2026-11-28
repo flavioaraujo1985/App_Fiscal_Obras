@@ -138,3 +138,30 @@ export function adicionarDiasIso(dataIso: string, diasExtras: number): string {
   const novaData = new Date(baseMs + diasExtras * msPorDia);
   return formatarDataInput(novaData);
 }
+
+export function derivarStatusContratoPorParalisacoes<T extends string>(
+  registros: RegistroParalisacao[],
+  statusAtual: T,
+  statusAtivo: T = 'ATIVO' as T,
+  statusSuspenso: T = 'SUSPENSO' as T
+): T {
+  if (!Array.isArray(registros) || registros.length === 0) {
+    return statusAtual === statusSuspenso ? statusAtivo : statusAtual;
+  }
+
+  const ordenados = [...registros].sort((a, b) => {
+    const cmp = (a.data || '').localeCompare(b.data || '');
+    if (cmp !== 0) return cmp;
+    return (a.criadoEm || '').localeCompare(b.criadoEm || '');
+  });
+
+  const ultimoEvento = ordenados[ordenados.length - 1];
+  if (ultimoEvento?.tipo === 'PARALISACAO') {
+    return statusSuspenso;
+  }
+  if (ultimoEvento?.tipo === 'REINICIO') {
+    return statusAtual === statusSuspenso ? statusAtivo : statusAtual;
+  }
+
+  return statusAtual;
+}
