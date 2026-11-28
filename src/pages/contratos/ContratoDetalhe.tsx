@@ -31,6 +31,7 @@ import {
   type RegistroParalisacao,
   adicionarDiasIso,
   calcularResumoParalisacoes,
+  derivarStatusContratoPorParalisacoes,
   validarVigenciaAteCincoAnos,
 } from '../../utils/contratoPrazos';
 import {
@@ -272,6 +273,20 @@ export default function ContratoDetalhe() {
     } catch {
       // Ignora erro de cota do localStorage
     }
+    return ordenada;
+  };
+
+  const aplicarListaEventosESincronizarStatus = async (novaLista: RegistroParalisacao[]) => {
+    const ordenada = salvarListaEventos(novaLista);
+    const proximoStatus = derivarStatusContratoPorParalisacoes<ContratoStatus>(
+      ordenada,
+      contrato.status,
+      'ATIVO',
+      'SUSPENSO'
+    );
+    if (proximoStatus !== contrato.status) {
+      await updateContrato(contrato.id, { status: proximoStatus });
+    }
   };
 
   const handleAdicionarEventoParalisacao = async (e: React.FormEvent) => {
@@ -319,13 +334,7 @@ export default function ContratoDetalhe() {
       };
 
       const novaLista = [...eventosContrato, novoEvento];
-      salvarListaEventos(novaLista);
-
-      if (tipoEvento === 'PARALISACAO' && contrato.status === 'ATIVO') {
-        await updateContrato(contrato.id, { status: 'SUSPENSO' });
-      } else if (tipoEvento === 'REINICIO' && contrato.status === 'SUSPENSO') {
-        await updateContrato(contrato.id, { status: 'ATIVO' });
-      }
+      await aplicarListaEventosESincronizarStatus(novaLista);
 
       setMotivoEvento('');
       setArquivoComprovante(null);
@@ -400,7 +409,7 @@ export default function ContratoDetalhe() {
           : ev
       );
 
-      salvarListaEventos(atualizada);
+      await aplicarListaEventosESincronizarStatus(atualizada);
       setEditEventoTarget(null);
       setEeNovoArquivo(null);
       pushToast('success', 'Registro de paralisação/reinício atualizado.');
@@ -456,9 +465,9 @@ export default function ContratoDetalhe() {
     });
   };
 
-  const handleExcluirEvento = (eventoId: string) => {
+  const handleExcluirEvento = async (eventoId: string) => {
     const filtrados = eventosContrato.filter((ev) => ev.id !== eventoId);
-    salvarListaEventos(filtrados);
+    await aplicarListaEventosESincronizarStatus(filtrados);
     pushToast('success', 'Registro removido.');
   };
 
@@ -1136,7 +1145,7 @@ export default function ContratoDetalhe() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleExcluirEvento(ev.id)}
+                      onClick={() => void handleExcluirEvento(ev.id)}
                       className="p-1.5 text-slate-400 hover:text-red-600 rounded"
                       aria-label="Excluir registro"
                     >
