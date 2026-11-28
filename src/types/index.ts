@@ -73,7 +73,11 @@ export type TipoDocumento =
   | 'MEMORIA'
   | 'NOTA_FISCAL'
   | 'NOTIFICACAO'
-  | 'OFICIO';
+  | 'OFICIO'
+  | 'TERMO_REFERENCIA'
+  | 'ORDEM_SERVICO'
+  | 'ADITIVO'
+  | 'APOSTILAMENTO';
 
 export interface NotaFiscalInfo {
   numero: string;
@@ -103,6 +107,8 @@ export interface Documento {
   url: string;
   dataUpload: string;
   tamanho?: string;
+  textoExtraido?: string;
+  clausulas?: string[];
 }
 
 export interface EtapaCronograma {
@@ -300,6 +306,7 @@ export interface Ocorrencia {
   descricao: string;
   criticidade: Criticidade;
   ncGeradaId?: string;
+  notificacaoGerada?: string;
 }
 
 export interface FotoDiario {
@@ -408,6 +415,7 @@ export interface NaoConformidade {
   evidencias: Evidencia[];
   historico: HistoricoNC[];
   assinaturas?: AssinaturaEletronica[];
+  textoNotificacao?: string;
 }
 
 export interface CertidaoFiscal {
