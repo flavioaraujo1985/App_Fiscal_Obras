@@ -12,7 +12,7 @@ import type {
   OcorrenciaRdo,
   TipoDocumento,
 } from '../../types';
-import { formatDateBR, gerarProximoCodigoNc } from '../../utils/engineering';
+import { formatDateBR } from '../../utils/engineering';
 
 const TIPOS_DOC_CONTRATUAIS: TipoDocumento[] = [
   'CONTRATO',
@@ -153,6 +153,23 @@ function montarTextoNotificacaoRdo(
   ].join('\n');
 }
 
+function gerarProximoCodigoNcLocal(ncs: Array<{ codigo: string }>): string {
+  const ano = new Date().getFullYear();
+  const prefixo = `NC-${ano}-`;
+  let maiorSeq = 0;
+
+  for (const item of ncs) {
+    if (item.codigo.startsWith(prefixo)) {
+      const num = Number.parseInt(item.codigo.slice(prefixo.length), 10);
+      if (!Number.isNaN(num) && num > maiorSeq) {
+        maiorSeq = num;
+      }
+    }
+  }
+
+  return `${prefixo}${String(maiorSeq + 1).padStart(4, '0')}`;
+}
+
 function mapGravidade(criticidade: OcorrenciaRdo['criticidade']): GravidadeNC {
   if (criticidade === 'CRITICA') return 'CRITICA';
   if (criticidade === 'ALTA') return 'ALTA';
@@ -220,7 +237,7 @@ export default function OcorrenciasSection({
         .toISOString()
         .slice(0, 10);
       const criada = await addNaoConformidade({
-        codigo: gerarProximoCodigoNc(db.naoConformidades),
+        codigo: gerarProximoCodigoNcLocal(db.naoConformidades),
         contratoId: contrato.id,
         titulo: `${oc.tipo} — ${oc.descricao.slice(0, 80)}`,
         origem: 'RDO',
