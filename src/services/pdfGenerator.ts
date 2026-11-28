@@ -50,15 +50,47 @@ interface DocumentoEvidenciaPdfItem {
   nomeArquivo?: string;
 }
 
+function ordenarParalisacoesPdf(lista: RegistroParalisacao[]): RegistroParalisacao[] {
+  return [...lista].sort((a, b) => {
+    const cmpData = (a.data || '').localeCompare(b.data || '');
+    if (cmpData !== 0) return cmpData;
+    return (a.criadoEm || '').localeCompare(b.criadoEm || '');
+  });
+}
+
 function obterParalisacoesContratoLocal(contratoId: string): RegistroParalisacao[] {
   try {
     const raw = localStorage.getItem('fiscalobra_paralisacoes_v1');
     if (!raw) return [];
     const parsed = JSON.parse(raw) as Record<string, RegistroParalisacao[]>;
-    return Array.isArray(parsed[contratoId]) ? parsed[contratoId] : [];
+    const lista = Array.isArray(parsed[contratoId]) ? parsed[contratoId] : [];
+    return ordenarParalisacoesPdf(lista);
   } catch {
     return [];
   }
+}
+
+function formatarLinhaContratadaPdf(
+  contratada?: string,
+  cnpj?: string,
+  rotuloDocumento = 'CNPJ'
+): string {
+  const nomeLimpo = (contratada || '').trim();
+  const docLimpo = (cnpj || '').trim();
+
+  if (!nomeLimpo && !docLimpo) {
+    return 'Empresa Contratada';
+  }
+  if (!docLimpo) {
+    return nomeLimpo;
+  }
+  if (!nomeLimpo) {
+    return `${rotuloDocumento}: ${docLimpo}`;
+  }
+  if (nomeLimpo.toLowerCase() === docLimpo.toLowerCase()) {
+    return nomeLimpo;
+  }
+  return `${nomeLimpo} — ${rotuloDocumento}: ${docLimpo}`;
 }
 
 async function loadImageForPdf(
@@ -368,7 +400,7 @@ function enriquecerTextoNotificacaoComClausulas(
 
   return [
     `NOTIFICAÇÃO DE NÃO CONFORMIDADE · ${nc.codigo} — ${nc.titulo}`,
-    `Contrato nº ${contrato.numero} | Contratada: ${contrato.contratada} (CNPJ ${contrato.cnpj})`,
+    `Contrato nº ${contrato.numero} | Contratada: ${formatarLinhaContratadaPdf(contrato.contratada, contrato.cnpj)}`,
     `Origem: ${nc.origem} | Gravidade: ${nc.gravidade}${nc.reincidente ? ' | REINCIDENTE' : ''}`,
     '',
     '1. FATO CONSTATADO:',
@@ -666,7 +698,11 @@ function drawCamposAssinaturaFisica(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(71, 85, 105);
-    const desc = s.registro ? `${s.cargo} · ${s.registro}` : s.cargo;
+    const registroLimpo = (s.registro || '').trim();
+    const nomeLimpo = (s.nome || '').trim();
+    const mostrarRegistro =
+      registroLimpo && registroLimpo.toLowerCase() !== nomeLimpo.toLowerCase();
+    const desc = mostrarRegistro ? `${s.cargo} · ${registroLimpo}` : s.cargo;
     const descText = doc.splitTextToSize(desc, cardW - 10)[0] ?? desc;
     doc.text(descText, x + cardW / 2, y + 26.5, { align: 'center' });
 
@@ -709,7 +745,7 @@ export async function gerarPdfBoletimMedicao(params: {
     doc,
     config,
     `BOLETIM DE MEDIÇÃO Nº ${numStr} — Competência ${medicao.competencia}`,
-    `Contrato ${contrato.numero} · ${contrato.contratada} (CNPJ ${contrato.cnpj})`
+    `Contrato ${contrato.numero} · ${formatarLinhaContratadaPdf(contrato.contratada, contrato.cnpj)}`
   );
 
   const resumoRows: string[][] = [
@@ -972,7 +1008,7 @@ export async function gerarPdfNotificacaoNC(params: {
     doc,
     config,
     `NOTIFICAÇÃO DE NÃO CONFORMIDADE — ${nc.codigo}`,
-    `Contrato ${contrato.numero} · ${contrato.contratada} (CNPJ ${contrato.cnpj})`
+    `Contrato ${contrato.numero} · ${formatarLinhaContratadaPdf(contrato.contratada, contrato.cnpj)}`
   );
 
   autoTable(doc, {
@@ -1227,7 +1263,7 @@ export async function gerarPdfTermoRecebimento(params: {
     theme: 'grid',
     styles: { fontSize: 9, cellPadding: 3 },
     body: [
-      ['Empresa Contratada', `${contrato.contratada} (CNPJ ${contrato.cnpj})`],
+      ['Empresa Contratada', formatarLinhaContratadaPdf(contrato.contratada, contrato.cnpj)],
       ['Objeto', contrato.objeto],
       ['Data de Emissão / Status', `${formatDateBR(termo.dataEmissao)} · ${termo.status}`],
       ['Fiscal Responsável', termo.fiscalResponsavel],
@@ -1270,14 +1306,15 @@ export async function gerarPdfFichaContrato(params: {
   const prazoDias =
     params.prazoExecucaoDias ??
     (contrato as unknown as { prazoExecucaoDias?: number }).prazoExecucaoDias;
-  const eventosParalisacao =
-    params.paralisacoes ?? obterParalisacoesContratoLocal(contrato.id);
+  const eventosParalisacao = ordenarParalisacoesPdf(
+    params.paralisacoes ?? obterParalisacoesContratoLocal(contrato.id)
+  );
 
   let y = addHeader(
     doc,
     config,
     `FICHA DO CONTRATO Nº ${contrato.numero}`,
-    `${contrato.contratada} · Processo ${contrato.processo} · ${contrato.municipio}`
+    `${formatarLinhaContratadaPdf(contrato.contratada, contrato.cnpj)} · Processo ${contrato.processo} · ${contrato.municipio}`
   );
 
   const fichaRows: string[][] = [
