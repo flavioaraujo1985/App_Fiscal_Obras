@@ -28,6 +28,8 @@ import type { ChecklistContrato, ContratoStatus, ItemContrato } from '../../type
 import {
   type AnexoParalisacao,
   type RegistroParalisacao,
+  adicionarDiasIso,
+  calcularResumoParalisacoes,
   validarVigenciaAteCincoAnos,
 } from '../../utils/contratoPrazos';
 import {
@@ -174,6 +176,15 @@ export default function ContratoDetalhe() {
   const etapasContrato = db.etapasCronograma.filter((e) => e.contratoId === contrato.id);
   const progressoFisico = contratoService.calcularProgressoFisico(etapasContrato);
   const eventosContrato = registrosPorContrato[contrato.id] ?? [];
+  const resumoParalisacoes = calcularResumoParalisacoes(eventosContrato);
+  const dataFimProjetada =
+    resumoParalisacoes.diasParalisados > 0
+      ? adicionarDiasIso(contrato.dataFim, resumoParalisacoes.diasParalisados)
+      : contrato.dataFim;
+  const validacaoFimProjetada = validarVigenciaAteCincoAnos(
+    contrato.dataInicio,
+    dataFimProjetada
+  );
   const validacaoEdicaoVigencia = validarVigenciaAteCincoAnos(ecDataInicio, ecDataFim);
   const prazoExecucaoAtual = (contrato as unknown as { prazoExecucaoDias?: number })
     .prazoExecucaoDias;
@@ -229,7 +240,6 @@ export default function ContratoDetalhe() {
       const novaLista = [novoEvento, ...eventosContrato];
       salvarListaEventos(novaLista);
 
-      // Atualiza automaticamente o status do contrato se desejar refletir paralisação/reinício
       if (tipoEvento === 'PARALISACAO' && contrato.status === 'ATIVO') {
         await updateContrato(contrato.id, { status: 'SUSPENSO' });
       } else if (tipoEvento === 'REINICIO' && contrato.status === 'SUSPENSO') {
@@ -438,6 +448,8 @@ export default function ContratoDetalhe() {
                 medicoes: medicoesContrato,
                 ncs: ncsContrato,
                 config: db.configuracoes,
+                prazoExecucaoDias: prazoExecucaoAtual,
+                paralisacoes: eventosContrato,
               });
               pushToast('success', 'Ficha do Contrato exportada em PDF.');
             }}
@@ -777,6 +789,34 @@ export default function ContratoDetalhe() {
 
       {tab === 'PARALISACOES' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <div className="text-xs text-slate-500">Dias Paralisados Acumulados</div>
+              <div className="text-xl font-bold font-mono text-slate-900 mt-1">
+                {resumoParalisacoes.diasParalisados} dia(s)
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <div className="text-xs text-slate-500">Situação Atual do Prazo</div>
+              <div className="text-sm font-semibold text-slate-900 mt-1.5">
+                {resumoParalisacoes.emParalisacaoAtualmente
+                  ? 'Em paralisação (contando até hoje)'
+                  : 'Em execução / sem paralisação aberta'}
+              </div>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <div className="text-xs text-slate-500">Término Projetado (+ Dias Paralisados)</div>
+              <div className="text-sm font-mono font-semibold text-slate-900 mt-1.5">
+                {formatDateBR(dataFimProjetada)}
+              </div>
+              {!validacaoFimProjetada.valido && (
+                <div className="text-xs text-red-600 mt-1">
+                  {validacaoFimProjetada.mensagem}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
             <h2 className="text-base font-semibold text-slate-900">
               Registrar Paralisação ou Reinício
@@ -1059,6 +1099,8 @@ export default function ContratoDetalhe() {
                     medicoes: medicoesContrato,
                     ncs: ncsContrato,
                     config: db.configuracoes,
+                    prazoExecucaoDias: prazoExecucaoAtual,
+                    paralisacoes: eventosContrato,
                   });
                   pushToast('success', 'Relatório do contrato exportado em PDF e salvo no dispositivo.');
                 }}
