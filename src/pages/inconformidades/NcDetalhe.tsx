@@ -28,12 +28,21 @@ const TIPOS_DOC_CONTRATUAIS: TipoDocumento[] = [
   'APOSTILAMENTO',
 ];
 
+function trechoLegivel(trecho: string): boolean {
+  const limpo = trecho.trim();
+  if (limpo.length < 15) return false;
+  const simbolos = limpo.replace(/[A-Za-zÀ-ÿ0-9\s.,;:/()-ºª°§–—%-]/g, '').length;
+  if (simbolos > 2) return false;
+  const palavras = limpo.match(/[A-Za-zÀ-ÿ]{3,}/g) ?? [];
+  return palavras.length >= 3;
+}
+
 function extrairTrechosPorTermos(texto: string, termos: string[]): string[] {
   if (!texto.trim()) return [];
   const partes = texto
     .split(/(?:\r?\n)+|(?<=[.!?])\s+/)
     .map((p) => p.trim())
-    .filter((p) => p.length >= 12);
+    .filter((p) => trechoLegivel(p));
 
   const encontrados = partes.filter((parte) => {
     const baixa = parte.toLowerCase();
@@ -77,8 +86,8 @@ function montarTextoNotificacaoCompleta(
   const linhasConsequenciaExtra: string[] = [];
 
   for (const doc of docsRelevantes) {
-    const listaClausulas = doc.clausulas ?? [];
-    const textoBase = [doc.textoExtraido ?? '', ...listaClausulas].join('\n');
+    const listaClausulas = (doc.clausulas ?? []).filter(trechoLegivel);
+    const textoBase = trechoLegivel(doc.textoExtraido ?? '') ? doc.textoExtraido ?? '' : '';
 
     const casadas = listaClausulas.filter((cl) => {
       const baixa = cl.toLowerCase();
@@ -405,168 +414,4 @@ export default function NcDetalhe() {
 
             <div className="pt-4 border-t border-slate-200 text-xs text-slate-600">
               <div className="font-semibold text-slate-900">{contrato.fiscal}</div>
-              <div>Fiscal do Contrato · {db.configuracoes.creaFiscal}</div>
-            </div>
-          </div>
-
-          <AssinaturasPanel
-            titulo="Campos de Assinatura Física da Notificação"
-            documentoRef={`NC-${nc.codigo}`}
-            assinaturas={nc.assinaturas ?? []}
-            presets={[
-              {
-                label: 'Fiscal',
-                nome: contrato.fiscal,
-                cargo: 'Fiscal do Contrato',
-                registro: db.configuracoes.creaFiscal,
-              },
-              {
-                label: 'Contratada (Ciência)',
-                nome: contrato.contratada,
-                cargo: 'Representante da Contratada',
-                registro: contrato.cnpj,
-              },
-            ]}
-            onAdd={(sig) => addAssinaturaEntidade('NC', nc.id, sig)}
-            onRemove={(sigId) => removeAssinaturaEntidade('NC', nc.id, sigId)}
-          />
-        </div>
-      )}
-
-      {tab === 'PLANO' && <PlanoAcaoSection nc={nc} />}
-      {tab === 'EVIDENCIAS' && <EvidenciasSection nc={nc} />}
-      {tab === 'HISTORICO' && <HistoricoSection nc={nc} />}
-
-      {editOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 no-print"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={handleSaveEdit}
-            className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 shadow-lg space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-base font-semibold text-slate-900">
-                Editar Não Conformidade ({nc.codigo})
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Título *</label>
-                <input
-                  required
-                  value={editTitulo}
-                  onChange={(e) => setEditTitulo(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Origem</label>
-                  <select
-                    value={editOrigem}
-                    onChange={(e) => setEditOrigem(e.target.value as OrigemNC)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
-                  >
-                    {(['RDO', 'MEDICAO', 'AUDITORIA', 'VISTORIA', 'SEGURANCA', 'AMBIENTAL', 'DENUNCIA'] as const).map(
-                      (o) => (
-                        <option key={o} value={o}>
-                          {o}
-                        </option>
-                      )
-                    )}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Gravidade</label>
-                  <select
-                    value={editGravidade}
-                    onChange={(e) => setEditGravidade(e.target.value as GravidadeNC)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
-                  >
-                    {(['BAIXA', 'MEDIA', 'ALTA', 'CRITICA'] as const).map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Data Limite</label>
-                  <input
-                    required
-                    type="date"
-                    value={editDataLimite}
-                    onChange={(e) => setEditDataLimite(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Descrição *</label>
-                <textarea
-                  required
-                  rows={3}
-                  value={editDescricao}
-                  onChange={(e) => setEditDescricao(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-                />
-              </div>
-
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editReincidente}
-                  onChange={(e) => setEditReincidente(e.target.checked)}
-                />
-                <span>Ocorrência reincidente</span>
-              </label>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => setEditOpen(false)}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
-              >
-                Salvar Alterações
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      <ConfirmDialog
-        open={deleteOpen}
-        destructive
-        title="Excluir Não Conformidade"
-        description={`Deseja excluir permanentemente a Não Conformidade "${nc.codigo} — ${nc.titulo}" e suas evidências anexadas?`}
-        confirmLabel="Excluir NC"
-        onCancel={() => setDeleteOpen(false)}
-        onConfirm={async () => {
-          setDeleteOpen(false);
-          await deleteNaoConformidade(nc.id);
-          navigate('/inconformidades');
-        }}
-      />
-    </div>
-  );
-}
+              <div>Fiscal do Contrato · {db.configuracoes.crea
