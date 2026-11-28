@@ -21,6 +21,21 @@ const TIPOS_DOC_CONTRATUAIS: TipoDocumento[] = [
   'APOSTILAMENTO',
 ];
 
+function extrairTrechosPorTema(texto: string, termos: string[]): string[] {
+  if (!texto.trim()) return [];
+  const blocos = texto
+    .split(/(?:\r?\n)+|(?<=[.!?])\s+/)
+    .map((b) => b.trim())
+    .filter((b) => b.length >= 12);
+
+  const encontrados = blocos.filter((bloco) => {
+    const baixa = bloco.toLowerCase();
+    return termos.some((termo) => baixa.includes(termo));
+  });
+
+  return Array.from(new Set(encontrados)).slice(0, 3);
+}
+
 function montarNotificacaoOcorrencia(
   diario: DiarioObra,
   documentosContrato: Documento[],
@@ -39,33 +54,83 @@ function montarNotificacaoOcorrencia(
     TIPOS_DOC_CONTRATUAIS.includes(d.tipo)
   );
 
-  const palavras = params.descricao
+  const palavrasChave = params.descricao
     .toLowerCase()
     .split(/[^a-zà-ú0-9]+/i)
     .filter((p) => p.length >= 4);
 
-  const citacoes: string[] = [];
+  const termosPrazo = ['prazo', 'dias', 'horas', 'imediato', 'imediatamente', 'úteis', 'corridos'];
+  const termosConsequencia = [
+    'multa',
+    'sanção',
+    'sanções',
+    'penalidade',
+    'penalidades',
+    'rescisão',
+    'suspensão',
+    'glosa',
+    'advertência',
+    'retenção',
+    'impedimento',
+  ];
+
+  const citacoesClausulas: string[] = [];
+  const prazosEncontrados: string[] = [];
+  const consequenciasEncontradas: string[] = [];
 
   for (const doc of docsRelevantes) {
     const listaClausulas = doc.clausulas ?? [];
+    const textoBase = [doc.textoExtraido ?? '', ...listaClausulas].join('\n');
+
     const casadas = listaClausulas.filter((cl) => {
       const baixa = cl.toLowerCase();
-      return palavras.some((palavra) => baixa.includes(palavra));
+      return palavrasChave.some((palavra) => baixa.includes(palavra));
     });
 
-    const selecionadas = casadas.length > 0 ? casadas.slice(0, 3) : listaClausulas.slice(0, 2);
+    const selecionadas =
+      casadas.length > 0 ? casadas.slice(0, 3) : listaClausulas.slice(0, 3);
 
     if (selecionadas.length > 0) {
-      citacoes.push(`[${doc.tipo} - ${doc.nome}]: ${selecionadas.join(' | ')}`);
+      citacoesClausulas.push(`• [${doc.tipo} — ${doc.nome}]: ${selecionadas.join(' ; ')}`);
     } else {
-      citacoes.push(`[${doc.tipo} - ${doc.nome}]: Cláusulas aplicáveis do documento anexado`);
+      citacoesClausulas.push(
+        `• [${doc.tipo} — ${doc.nome}]: Cláusulas de obrigações da contratada, execução, prazos e sanções constantes no documento anexado.`
+      );
+    }
+
+    const prazosDoc = extrairTrechosPorTema(textoBase, termosPrazo);
+    for (const p of prazosDoc) {
+      prazosEncontrados.push(`• [${doc.tipo} — ${doc.nome}]: ${p}`);
+    }
+
+    const consDoc = extrairTrechosPorTema(textoBase, termosConsequencia);
+    for (const c of consDoc) {
+      consequenciasEncontradas.push(`• [${doc.tipo} — ${doc.nome}]: ${c}`);
     }
   }
 
-  const referenciaClausulas =
-    citacoes.length > 0
-      ? citacoes.join('\n')
-      : 'Cláusulas contratuais e do Termo de Referência aplicáveis à execução e fiscalização da obra.';
+  const blocoClausulas =
+    citacoesClausulas.length > 0
+      ? citacoesClausulas.join('\n')
+      : '• Cláusulas do Contrato e do Termo de Referência referentes às obrigações da contratada e à conformidade da execução.';
+
+  const prazoPadrao =
+    params.criticidade === 'CRITICA'
+      ? 'Prazo imediato para adoção de medidas emergenciais/corretivas e até 48 horas (ou conforme prazo fixado no Contrato/TR) para manifestação formal por escrito à Fiscalização.'
+      : 'Prazo de até 5 (cinco) dias úteis — ou o prazo específico previsto no Contrato e no Termo de Referência — para correção da falha e apresentação de justificativa/comprovação à Fiscalização.';
+
+  const blocoPrazo =
+    prazosEncontrados.length > 0
+      ? `${prazoPadrao}\nReferências de prazo nos documentos anexados:\n${Array.from(new Set(prazosEncontrados)).slice(0, 4).join('\n')}`
+      : prazoPadrao;
+
+  const consequenciaPadrao =
+    'O não atendimento no prazo estipulado ou a reincidência sujeitará a contratada às penalidades previstas no Contrato, no Termo de Referência e na legislação aplicável (como advertência, multa contratual, glosa de serviços não executados ou irregulares, retenção/apuração de responsabilidades e demais sanções cabíveis).';
+
+  const blocoConsequencias =
+    consequenciasEncontradas.length > 0
+      ? `${consequenciaPadrao}\nPrevisões de sanções/consequências nos documentos anexados:\n${Array.from(new Set(consequenciasEncontradas)).slice(0, 4).join('\n')}`
+      : consequenciaPadrao;
 
   return [
     `NOTIFICAÇÃO À CONTRATADA — RDO ${diario.data}`,
@@ -73,12 +138,17 @@ function montarNotificacaoOcorrencia(
     contratadaNome ? `Contratada: ${contratadaNome}` : undefined,
     `Natureza da ocorrência: ${params.tipo} | Criticidade: ${params.criticidade}`,
     '',
-    `Fato constatado em campo: ${params.descricao.trim()}`,
+    `1. FATO CONSTATADO EM CAMPO:`,
+    params.descricao.trim(),
     '',
-    'Dispositivos / Cláusulas contratuais e do Termo de Referência citados:',
-    referenciaClausulas,
+    `2. CLÁUSULAS DO CONTRATO E DO TERMO DE REFERÊNCIA CITADAS:`,
+    blocoClausulas,
     '',
-    'Determinação da Fiscalização: Regularizar imediatamente a ocorrência apontada e apresentar esclarecimentos/providências dentro do prazo previsto no contrato e no Termo de Referência, sob pena das sanções contratuais cabíveis.',
+    `3. PRAZO PARA PROVIDÊNCIAS E MANIFESTAÇÃO:`,
+    blocoPrazo,
+    '',
+    `4. CONSEQUÊNCIAS E SANÇÕES CABÍVEIS:`,
+    blocoConsequencias,
   ]
     .filter((linha) => linha !== undefined)
     .join('\n');
@@ -122,7 +192,7 @@ export default function OcorrenciasSection({ diario }: { diario: DiarioObra }) {
     if (notificacaoGerada) {
       pushToast(
         'info',
-        'Notificação à contratada gerada automaticamente com base nos documentos do contrato.'
+        'Notificação à contratada gerada automaticamente com cláusulas, prazo e consequências.'
       );
     }
 
@@ -186,7 +256,7 @@ export default function OcorrenciasSection({ diario }: { diario: DiarioObra }) {
           Ocorrências de Campo ({diario.ocorrencias.length})
         </h3>
         <span className="text-xs text-slate-500">
-          Ocorrências de criticidade ALTA/CRÍTICA ou tipo CONTRATUAL abrem NC e geram notificação citando cláusulas.
+          Ocorrências de criticidade ALTA/CRÍTICA ou tipo CONTRATUAL abrem NC e geram notificação com cláusulas, prazo e consequências.
         </span>
       </div>
 
