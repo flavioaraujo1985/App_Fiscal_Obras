@@ -31,22 +31,18 @@ const TIPOS_DOC_CONTRATUAIS: TipoDocumento[] = [
 function trechoLegivel(trecho: string): boolean {
   const limpo = trecho.trim();
   if (limpo.length < 20) return false;
-
-  // Bloqueia sequências comuns de streams compactados/codificados ou sintaxe de código
   if (/[|~{}\[\]^`\\=<>_*#@$%&]/.test(limpo)) return false;
-
   const palavras = limpo.match(/[A-Za-zÀ-ÿ]{3,}/g) ?? [];
   if (palavras.length < 4) return false;
-
   const letrasEEspacos = (limpo.match(/[A-Za-zÀ-ÿ\s]/g) ?? []).length;
   if (letrasEEspacos / limpo.length < 0.82) return false;
 
-  // Exige vocabulário comum em português/contratos para descartar strings aleatórias
   const palavrasComunsPt =
-    /\b(de|da|do|das|dos|para|com|por|em|que|ao|aos|na|no|nas|nos|se|ou|e|as|os|um|uma|clausula|cláusula|contrato|contratada|contratante|prazo|servicos|serviços|obra|obras|obrigacoes|obrigações|multa|sancoes|sanções|artigo|item|execucao|execução|fiscalizacao|fiscalização|pagamento|descumprimento|termo|referencia|referência)\b/i;
+    /\b(de|da|do|das|dos|para|com|por|em|que|ao|aos|na|no|nas|nos|se|ou|e|as|os|um|uma|clausula|cláusula|contrato|contratada|contratante|prazo|servicos|serviços|obra|obras|obrigacoes|obrigações|multa|sancoes|sanções|artigo|item|execucao|execução|fiscalizacao|fiscalização|pagamento|descumprimento|termo|referencia|referência|epi|seguranca|segurança)\b/i;
 
   return palavrasComunsPt.test(limpo);
 }
+
 function extrairTrechosPorTermos(texto: string, termos: string[]): string[] {
   if (!texto.trim()) return [];
   const partes = texto
@@ -60,6 +56,29 @@ function extrairTrechosPorTermos(texto: string, termos: string[]): string[] {
   });
 
   return Array.from(new Set(encontrados)).slice(0, 3);
+}
+
+function descreverClausulasExpressas(nc: NaoConformidade): string[] {
+  const contexto = `${nc.titulo} ${nc.descricao} ${nc.origem}`.toLowerCase();
+  const envolveSegurancaOuEpi =
+    /epi|seguran[cç]a|nr-|risco|acidente|prote[cç][aã]o|capacete|bota|luva|cinto/i.test(contexto);
+
+  const clausulasDescritas: string[] = [
+    '• Cláusula de Obrigações da Contratada e Conformidade da Execução: estabelece o dever da contratada de executar o objeto com qualidade técnica, observando as normas técnicas aplicáveis, as especificações do Termo de Referência e as determinações da Fiscalização, corrigindo prontamente qualquer falha apontada.',
+  ];
+
+  if (envolveSegurancaOuEpi) {
+    clausulasDescritas.push(
+      '• Cláusula de Segurança do Trabalho, Saúde Ocupacional e Uso de EPIs: determina que a contratada forneça gratuitamente, exija o uso adequado e fiscalize a utilização de Equipamentos de Proteção Individual (EPIs) e medidas de segurança em todas as frentes de serviço, prevenindo acidentes e riscos ocupacionais.'
+    );
+  }
+
+  clausulasDescritas.push(
+    '• Cláusula de Prazos, Correção de Falhas e Responsabilidades: prevê a obrigação de cumprir os prazos estabelecidos para saneamento de irregularidades e apresentação de manifestação/evidências, respondendo a contratada pelos danos ou prejuízos decorrentes de falhas na execução.',
+    '• Cláusula de Sanções Administrativas e Penalidades: dispõe sobre as penalidades cabíveis em caso de inexecução, atraso, descumprimento de determinações da Fiscalização ou reincidência, abrangendo advertência, multa, glosa de serviços irregulares ou não executados, retenção/bloqueio de medição ou pagamento e demais sanções legais e contratuais.'
+  );
+
+  return clausulasDescritas;
 }
 
 function montarTextoNotificacaoCompleta(
@@ -91,7 +110,7 @@ function montarTextoNotificacaoCompleta(
     'impedimento',
   ];
 
-  const linhasClausulas: string[] = [];
+  const linhasClausulas: string[] = descreverClausulasExpressas(nc);
   const linhasPrazoExtra: string[] = [];
   const linhasConsequenciaExtra: string[] = [];
 
@@ -104,13 +123,15 @@ function montarTextoNotificacaoCompleta(
       return palavrasChave.some((palavra) => baixa.includes(palavra));
     });
 
-    const selecionadas = casadas.length > 0 ? casadas.slice(0, 3) : listaClausulas.slice(0, 3);
+    const selecionadas = casadas.length > 0 ? casadas.slice(0, 2) : listaClausulas.slice(0, 2);
 
     if (selecionadas.length > 0) {
-      linhasClausulas.push(`• [${doc.tipo} — ${doc.nome}]: ${selecionadas.join(' ; ')}`);
+      linhasClausulas.push(
+        `• Trecho extraído de [${doc.tipo} — ${doc.nome}]: ${selecionadas.join(' ; ')}`
+      );
     } else {
       linhasClausulas.push(
-        `• [${doc.tipo} — ${doc.nome}]: Cláusulas aplicáveis a obrigações da contratada, prazos e sanções constantes no documento anexado.`
+        `• Referência documental [${doc.tipo} — ${doc.nome}]: documento integrante do ajuste (sem texto legível extraído automaticamente do arquivo, aplicando-se as disposições expressas acima).`
       );
     }
 
@@ -123,10 +144,7 @@ function montarTextoNotificacaoCompleta(
     }
   }
 
-  const blocoClausulas =
-    linhasClausulas.length > 0
-      ? linhasClausulas.join('\n')
-      : '• Cláusulas do Contrato e do Termo de Referência referentes às obrigações da contratada e à conformidade da execução.';
+  const blocoClausulas = linhasClausulas.join('\n');
 
   const blocoPrazo = [
     `Prazo limite fixado nesta notificação: ${formatDateBR(nc.dataLimite)} (providências corretivas imediatas e apresentação de evidências/manifestação formal).`,
