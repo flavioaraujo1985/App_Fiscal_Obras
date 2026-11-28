@@ -20,17 +20,6 @@ const OPCOES_TIPO: OpcaoTipoEvidencia[] = [
   'OUTROS',
 ];
 
-const ACCEPT_POR_TIPO: Record<OpcaoTipoEvidencia, string> = {
-  FOTO: 'image/*',
-  DOCUMENTO: '.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,application/pdf',
-  PDF: '.pdf,application/pdf',
-  ATA: '.pdf,.doc,.docx,.txt,application/pdf',
-  OFICIO: '.pdf,.doc,.docx,.txt,application/pdf',
-  MEMORIAL: '.pdf,.doc,.docx,.xls,.xlsx,.txt,application/pdf',
-  VIDEO: 'video/*',
-  OUTROS: 'image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt',
-};
-
 function normalizarTipoParaSalvar(
   opcao: OpcaoTipoEvidencia,
   personalizado: string
@@ -63,6 +52,7 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
   const [tipoPersonalizado, setTipoPersonalizado] = useState('');
   const [descricao, setDescricao] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
   const [saving, setSaving] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -75,8 +65,7 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
   const [confirmDelete, setConfirmDelete] = useState<Evidencia | null>(null);
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
+    const f = e.target.files?.[0] ?? null;
     setSelectedFile(f);
   };
 
@@ -103,6 +92,7 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
       setDescricao('');
       setTipoPersonalizado('');
       setSelectedFile(null);
+      setFileInputKey((k) => k + 1);
     } finally {
       setSaving(false);
     }
@@ -207,14 +197,19 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
               {tipo === 'DOCUMENTO' ? 'Documento no Dispositivo' : 'Arquivo no Celular'}
             </label>
             <input
+              key={fileInputKey}
               type="file"
-              accept={ACCEPT_POR_TIPO[tipo]}
+              accept="*/*"
               onChange={handleFile}
               className="w-full text-xs text-slate-600"
             />
-            {selectedFile && (
-              <p className="text-[11px] text-slate-500 truncate mt-1">
-                Selecionado: {selectedFile.name}
+            {selectedFile ? (
+              <p className="text-[11px] font-medium text-emerald-700 truncate mt-1">
+                Arquivo anexado: {selectedFile.name}
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-400 mt-1">
+                Nenhum arquivo selecionado
               </p>
             )}
           </div>
@@ -317,10 +312,15 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
                       </label>
                       <input
                         type="file"
-                        accept={ACCEPT_POR_TIPO[editTipo]}
+                        accept="*/*"
                         onChange={(e) => setEditFile(e.target.files?.[0] ?? null)}
                         className="w-full text-xs text-slate-600"
                       />
+                      {editFile && (
+                        <p className="text-[11px] font-medium text-emerald-700 truncate mt-1">
+                          Novo arquivo: {editFile.name}
+                        </p>
+                      )}
                     </div>
                     <div className="flex justify-end gap-2">
                       <button
