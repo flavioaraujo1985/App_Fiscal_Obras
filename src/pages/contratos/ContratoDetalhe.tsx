@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
 import ConfirmDialog from '../../components/ConfirmDialog';
@@ -80,6 +80,57 @@ const CHECKLIST_FIELDS: Array<{ key: keyof ChecklistContrato; label: string }> =
   { key: 'fiscalDesignado', label: 'Fiscal Designado' },
   { key: 'gestorDesignado', label: 'Gestor Designado' },
 ];
+
+function ordenarEventosCronologicamente(lista: RegistroParalisacao[]): RegistroParalisacao[] {
+  return [...lista].sort((a, b) => {
+    const cmpData = a.data.localeCompare(b.data);
+    if (cmpData !== 0) return cmpData;
+    return a.criadoEm.localeCompare(b.criadoEm);
+  });
+}
+
+function validarSequenciaEventos(
+  eventos: RegistroParalisacao[],
+  novoEvento: { id?: string; tipo: 'PARALISACAO' | 'REINICIO'; data: string }
+): string | null {
+  const semAtual = novoEvento.id
+    ? eventos.filter((ev) => ev.id !== novoEvento.id)
+    : [...eventos];
+
+  const mesmaData = semAtual.find((ev) => ev.data === novoEvento.data);
+  if (mesmaData) {
+    return `Já existe um registro (${mesmaData.tipo === 'PARALISACAO' ? 'Paralisação' : 'Reinício'}) na data ${formatDateBR(novoEvento.data)}.`;
+  }
+
+  const simulados = ordenarEventosCronologicamente([
+    ...semAtual,
+    {
+      id: novoEvento.id ?? 'temp',
+      contratoId: '',
+      tipo: novoEvento.tipo,
+      data: novoEvento.data,
+      motivo: '',
+      criadoEm: '9999-12-31T23:59:59.999Z',
+    },
+  ]);
+
+  let estadoParalisado = false;
+  for (const ev of simulados) {
+    if (ev.tipo === 'PARALISACAO') {
+      if (estadoParalisado) {
+        return `Sequência inválida em ${formatDateBR(ev.data)}: já existe uma Paralisação em aberto antes de um Reinício.`;
+      }
+      estadoParalisado = true;
+    } else if (ev.tipo === 'REINICIO') {
+      if (!estadoParalisado) {
+        return `Sequência inválida em ${formatDateBR(ev.data)}: não é possível registrar Reinício sem uma Paralisação anterior.`;
+      }
+      estadoParalisado = false;
+    }
+  }
+
+  return null;
+}
 
 export default function ContratoDetalhe() {
   const { id } = useParams<{ id: string }>();
@@ -190,7 +241,12 @@ export default function ContratoDetalhe() {
   const itensContrato = db.itensContrato.filter((i) => i.contratoId === contrato.id);
   const etapasContrato = db.etapasCronograma.filter((e) => e.contratoId === contrato.id);
   const progressoFisico = contratoService.calcularProgressoFisico(etapasContrato);
-  const eventosContrato = registrosPorContrato[contrato.id] ?? [];
+
+  const eventosContrato = useMemo(
+    () => ordenarEventosCronologicamente(registrosPorContrato[contrato.id] ?? []),
+    [registrosPorContrato, contrato.id]
+  );
+
   const resumoParalisacoes = calcularResumoParalisacoes(eventosContrato);
   const dataFimProjetada =
     resumoParalisacoes.diasParalisados > 0
@@ -205,9 +261,10 @@ export default function ContratoDetalhe() {
     .prazoExecucaoDias;
 
   const salvarListaEventos = (novaLista: RegistroParalisacao[]) => {
+    const ordenada = ordenarEventosCronologicamente(novaLista);
     const atualizado = {
       ...registrosPorContrato,
-      [contrato.id]: novaLista,
+      [contrato.id]: ordenada,
     };
     setRegistrosPorContrato(atualizado);
     try {
@@ -221,6 +278,15 @@ export default function ContratoDetalhe() {
     e.preventDefault();
     if (!dataEvento || !motivoEvento.trim()) {
       pushToast('error', 'Informe a data e o motivo do registro.');
+      return;
+    }
+
+    const erroSeq = validarSequenciaEventos(eventosContrato, {
+      tipo: tipoEvento,
+      data: dataEvento,
+    });
+    if (erroSeq) {
+      pushToast('error', erroSeq);
       return;
     }
 
@@ -252,7 +318,7 @@ export default function ContratoDetalhe() {
         criadoEm: new Date().toISOString(),
       };
 
-      const novaLista = [novoEvento, ...eventosContrato];
+      const novaLista = [...eventosContrato, novoEvento];
       salvarListaEventos(novaLista);
 
       if (tipoEvento === 'PARALISACAO' && contrato.status === 'ATIVO') {
@@ -291,6 +357,16 @@ export default function ContratoDetalhe() {
     if (!editEventoTarget) return;
     if (!eeData || !eeMotivo.trim()) {
       pushToast('error', 'Informe a data e o motivo do registro.');
+      return;
+    }
+
+    const erroSeq = validarSequenciaEventos(eventosContrato, {
+      id: editEventoTarget.id,
+      tipo: eeTipo,
+      data: eeData,
+    });
+    if (erroSeq) {
+      pushToast('error', erroSeq);
       return;
     }
 
@@ -997,7 +1073,7 @@ export default function ContratoDetalhe() {
           <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
             <div className="p-4">
               <h3 className="text-sm font-semibold text-slate-900">
-                Histórico de Paralisações e Reinícios ({eventosContrato.length})
+                Histórico Cronológico de Paralisações e Reinícios ({eventosContrato.length})
               </h3>
             </div>
 
