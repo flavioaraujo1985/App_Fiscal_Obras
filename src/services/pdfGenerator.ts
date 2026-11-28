@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { PDFDocument } from 'pdf-lib';
 import type {
   Aditivo,
   AssinaturaEletronica,
@@ -430,6 +431,9 @@ async function extrairDocumentosEvidenciaNc(
     const urlCandidate = String(
       ev.url ?? ev.arquivoUrl ?? ev.imagemUrl ?? ev.fotoUrl ?? ''
     ).trim();
+    const idDireto = String(
+      ev.arquivoId ?? ev.fileId ?? ev.localFileId ?? ev.storageId ?? ''
+    ).trim();
 
     const ehTipoFotoExplicito =
       tipoStr === 'FOTO' ||
@@ -450,7 +454,9 @@ async function extrairDocumentosEvidenciaNc(
           : `OUTROS (${personalizado.toUpperCase()})`;
     }
 
-    const localId = isLocalFileUrl(urlCandidate) ? extractLocalFileId(urlCandidate) : '';
+    const extraidoUrl = isLocalFileUrl(urlCandidate) ? extractLocalFileId(urlCandidate) : '';
+    const localId = extraidoUrl || idDireto;
+
     let referenciaArquivo = localId
       ? `Arquivo local (${localId})`
       : urlCandidate && !urlCandidate.startsWith('#')
@@ -465,7 +471,7 @@ async function extrairDocumentosEvidenciaNc(
         if (stored) {
           nomeArquivo = stored.name || localId;
           const kb = (stored.blob.size / 1024).toFixed(1);
-          referenciaArquivo = `${nomeArquivo} (${kb} KB) — Arquivo complementar`;
+          referenciaArquivo = `${nomeArquivo} (${kb} KB)`;
         }
       } catch {
         // Mantém referência local padrão
@@ -521,29 +527,70 @@ function drawDocumentosBlock(
   return getLastTableY(doc, y + 24) + 8;
 }
 
-async function baixarArquivosComplementares(
-  documentos: DocumentoEvidenciaPdfItem[],
-  codigoNc: string
-): Promise<void> {
+async function mesclarPdfComAnexos(
+  basePdfBytes: ArrayBuffer | Uint8Array,
+  documentos: DocumentoEvidenciaPdfItem[]
+): Promise<Uint8Array> {
+  const mergedPdf = await PDFDocument.load(basePdfBytes);
+
   for (let i = 0; i < documentos.length; i += 1) {
-    const d = documentos[i];
-    if (!d.localFileId) continue;
+    const docItem = documentos[i];
+    if (!docItem.localFileId) continue;
+
     try {
-      const stored = await deviceStorage.getFile(d.localFileId);
+      const stored = await deviceStorage.getFile(docItem.localFileId);
       if (!stored) continue;
-      const objectUrl = URL.createObjectURL(stored.blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download =
-        stored.name || `anexo-${codigoNc}-${(i + 1).toString().padStart(2, '0')}`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
-    } catch {
-      // Ignora falha individual ao baixar anexo complementar
+
+      const mime = (stored.blob.type || '').toLowerCase();
+      const nomeLower = (stored.name || '').toLowerCase();
+      const isPdf = mime.includes('pdf') || nomeLower.endsWith('.pdf');
+      const isPng = mime.includes('png') || nomeLower.endsWith('.png');
+      const isJpg = mime.includes('jpeg') || mime.includes('jpg') || /\.jpe?g$/i.test(nomeLower);
+
+      if (isPdf) {
+        const anexoBytes = await stored.blob.arrayBuffer();
+        const anexoPdf = await PDFDocument.load(anexoBytes, { ignoreEncryption: true });
+        const copiedPages = await mergedPdf.copyPages(anexoPdf, anexoPdf.getPageIndices());
+        for (const page of copiedPages) {
+          mergedPdf.addPage(page);
+        }
+      } else if (isPng || isJpg) {
+        const imgBytes = new Uint8Array(await stored.blob.arrayBuffer());
+        const embeddedImg = isPng
+          ? await mergedPdf.embedPng(imgBytes)
+          : await mergedPdf.embedJpg(imgBytes);
+        const page = mergedPdf.addPage([595.28, 841.89]);
+        const margin = 36;
+        const maxW = page.getWidth() - margin * 2;
+        const maxH = page.getHeight() - margin * 2;
+        const scale = Math.min(maxW / embeddedImg.width, maxH / embeddedImg.height);
+        const drawW = embeddedImg.width * scale;
+        const drawH = embeddedImg.height * scale;
+        page.drawImage(embeddedImg, {
+          x: (page.getWidth() - drawW) / 2,
+          y: (page.getHeight() - drawH) / 2,
+          width: drawW,
+          height: drawH,
+        });
+      }
+    } catch (err) {
+      console.warn('Falha ao mesclar anexo no PDF da notificação:', docItem.localFileId, err);
     }
   }
+
+  return mergedPdf.save();
+}
+
+function dispararDownloadBytes(bytes: Uint8Array, fileName: string): void {
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 interface SignerField {
@@ -1034,10 +1081,17 @@ export async function gerarPdfNotificacaoNC(params: {
     ]
   );
 
-  await saveAndDownloadPdf(doc, `notificacao-${nc.codigo}.pdf`);
-  if (documentosEvidencia.length > 0) {
-    await baixarArquivosComplementares(documentosEvidencia, nc.codigo);
+  const fileName = `notificacao-${nc.codigo}.pdf`;
+  const baseBytes = doc.output('arraybuffer');
+  const finalBytes = await mesclarPdfComAnexos(baseBytes, documentosEvidencia);
+
+  try {
+    await deviceStorage.saveFileToDevice(new Blob([finalBytes], { type: 'application/pdf' }), fileName);
+  } catch {
+    // Non-fatal if device file index fails
   }
+
+  dispararDownloadBytes(finalBytes, fileName);
 }
 
 export async function gerarPdfGefispag(params: {
