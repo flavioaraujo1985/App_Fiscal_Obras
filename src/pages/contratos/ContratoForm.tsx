@@ -6,6 +6,7 @@ import {
 } from '../../services/spreadsheetImporter';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { ContratoStatus } from '../../types';
+import { validarVigenciaAteCincoAnos } from '../../utils/contratoPrazos';
 import { formatCurrencyBR } from '../../utils/engineering';
 
 interface ContratoFormProps {
@@ -16,6 +17,7 @@ interface ContratoFormProps {
 export default function ContratoForm({ open, onClose }: ContratoFormProps) {
   const { addContrato, importPlanilhaContrato, pushToast, db } = useFiscalStore();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [numero, setNumero] = useState('');
   const [processo, setProcesso] = useState('');
   const [objeto, setObjeto] = useState('');
@@ -24,8 +26,10 @@ export default function ContratoForm({ open, onClose }: ContratoFormProps) {
   const [gestor, setGestor] = useState(db.configuracoes.gestorPadrao);
   const [fiscal, setFiscal] = useState(db.configuracoes.fiscalPadrao);
   const [valorInicial, setValorInicial] = useState('1500000');
+  const [prazoExecucaoDias, setPrazoExecucaoDias] = useState('180');
   const [dataInicio, setDataInicio] = useState('2026-11-21');
   const [dataFim, setDataFim] = useState('2027-08-21');
+  const [erroVigencia, setErroVigencia] = useState('');
   const [municipio, setMunicipio] = useState(db.configuracoes.cidadeUf);
   const [status, setStatus] = useState<ContratoStatus>('ATIVO');
   const [submitting, setSubmitting] = useState(false);
@@ -34,6 +38,8 @@ export default function ContratoForm({ open, onClose }: ContratoFormProps) {
   const [lendoPlanilha, setLendoPlanilha] = useState(false);
 
   if (!open) return null;
+
+  const validacaoVigencia = validarVigenciaAteCincoAnos(dataInicio, dataFim);
 
   const handleUploadPlanilha = async (file: File) => {
     setLendoPlanilha(true);
@@ -66,6 +72,16 @@ export default function ContratoForm({ open, onClose }: ContratoFormProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!numero.trim() || !contratada.trim() || !objeto.trim()) return;
+
+    const check = validarVigenciaAteCincoAnos(dataInicio, dataFim);
+    if (!check.valido) {
+      const msg = check.mensagem ?? 'O prazo de vigência não pode ultrapassar 5 anos.';
+      setErroVigencia(msg);
+      pushToast('error', msg);
+      return;
+    }
+
+    setErroVigencia('');
     setSubmitting(true);
     try {
       const created = await addContrato({
@@ -77,6 +93,7 @@ export default function ContratoForm({ open, onClose }: ContratoFormProps) {
         gestor: gestor.trim(),
         fiscal: fiscal.trim(),
         valorInicial: Number(valorInicial) || 0,
+        prazoExecucaoDias: Number(prazoExecucaoDias) || 0,
         dataInicio,
         dataFim,
         status,
@@ -91,7 +108,8 @@ export default function ContratoForm({ open, onClose }: ContratoFormProps) {
           fiscalDesignado: Boolean(fiscal.trim()),
           gestorDesignado: Boolean(gestor.trim()),
         },
-      });
+      } as Parameters<typeof addContrato>[0]);
+
       if (planilhaItens.length > 0) {
         await importPlanilhaContrato({
           contratoId: created.id,
@@ -102,11 +120,14 @@ export default function ContratoForm({ open, onClose }: ContratoFormProps) {
           fonteNome: planilhaFile?.name,
         });
       }
+
       setNumero('');
       setProcesso('');
       setObjeto('');
       setContratada('');
       setCnpj('');
+      setPrazoExecucaoDias('180');
+      setErroVigencia('');
       setPlanilhaFile(null);
       setPlanilhaItens([]);
       onClose();
@@ -221,6 +242,20 @@ export default function ContratoForm({ open, onClose }: ContratoFormProps) {
           </div>
 
           <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Prazo de Execução (dias)
+            </label>
+            <input
+              type="number"
+              min={1}
+              value={prazoExecucaoDias}
+              onChange={(e) => setPrazoExecucaoDias(e.target.value)}
+              placeholder="Ex: 180"
+              className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:border-[#004A8F]"
+            />
+          </div>
+
+          <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">Status</label>
             <select
               value={status}
@@ -234,23 +269,37 @@ export default function ContratoForm({ open, onClose }: ContratoFormProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Data Início</label>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Início Vigência</label>
             <input
               type="date"
               value={dataInicio}
-              onChange={(e) => setDataInicio(e.target.value)}
+              onChange={(e) => {
+                setDataInicio(e.target.value);
+                setErroVigencia('');
+              }}
               className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:border-[#004A8F]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Data Fim</label>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Término Vigência (máx. 5 anos)
+            </label>
             <input
               type="date"
               value={dataFim}
-              onChange={(e) => setDataFim(e.target.value)}
+              max={validacaoVigencia.maxDataIso}
+              onChange={(e) => {
+                setDataFim(e.target.value);
+                setErroVigencia('');
+              }}
               className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:border-[#004A8F]"
             />
+            {(erroVigencia || !validacaoVigencia.valido) && (
+              <p className="text-xs text-red-600 mt-1">
+                {erroVigencia || validacaoVigencia.mensagem}
+              </p>
+            )}
           </div>
 
           <div className="sm:col-span-2">
@@ -298,8 +347,8 @@ export default function ContratoForm({ open, onClose }: ContratoFormProps) {
                 {lendoPlanilha
                   ? 'Lendo...'
                   : planilhaItens.length > 0
-                  ? 'Trocar Planilha'
-                  : 'Carregar XLSX / PDF'}
+                    ? 'Trocar Planilha'
+                    : 'Carregar XLSX / PDF'}
               </span>
             </button>
           </div>
