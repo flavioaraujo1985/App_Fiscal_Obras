@@ -243,29 +243,26 @@ function addHeader(
   return 42 + splitSub.length * 4.5;
 }
 
-function calcularAlturaTextoJustificado(
+function calcularAlturaParagrafosJustificados(
   doc: jsPDF,
   texto: string,
   maxWidth: number,
   lineHeight: number
 ): number {
   let totalAltura = 0;
-  const paragrafos = texto.split('\n');
+  const paragrafos = texto.split(/\n+/);
 
   for (const paragrafo of paragrafos) {
     const limpo = paragrafo.trim();
-    if (!limpo) {
-      totalAltura += lineHeight * 0.75;
-      continue;
-    }
+    if (!limpo) continue;
     const linhas = doc.splitTextToSize(limpo, maxWidth) as string[];
-    totalAltura += linhas.length * lineHeight;
+    totalAltura += linhas.length * lineHeight + lineHeight * 0.45;
   }
 
   return totalAltura;
 }
 
-function desenharTextoJustificado(
+function desenharParagrafosJustificados(
   doc: jsPDF,
   texto: string,
   x: number,
@@ -274,35 +271,96 @@ function desenharTextoJustificado(
   lineHeight: number
 ): number {
   let cursorY = startY;
-  const paragrafos = texto.split('\n');
+  const paragrafos = texto.split(/\n+/);
 
   for (const paragrafo of paragrafos) {
-    const limpo = paragrafo.trim();
-    if (!limpo) {
-      cursorY += lineHeight * 0.75;
+    const limpo = paragrafo.trim().replace(/\s+/g, ' ');
+    if (!limpo) continue;
+
+    const linhas = doc.splitTextToSize(limpo, maxWidth) as string[];
+    const ehCabecalhoOuTitulo =
+      /^(NOTIFICAÇÃO|Contrato nº|Origem:|1\. FATO|2\. CLÁUSULAS|3\. PRAZO|4\. CONSEQUÊNCIAS)/i.test(
+        limpo
+      ) && linhas.length <= 2;
+
+    if (ehCabecalhoOuTitulo || linhas.length === 1) {
+      doc.text(limpo, x, cursorY, { align: 'left', maxWidth });
+      cursorY += linhas.length * lineHeight + lineHeight * 0.45;
       continue;
     }
 
-    const linhas = doc.splitTextToSize(limpo, maxWidth) as string[];
-    for (let i = 0; i < linhas.length; i += 1) {
-      const linha = linhas[i].trim();
-      const ehUltimaLinha = i === linhas.length - 1;
-      const palavras = linha.split(/\s+/).filter(Boolean);
+    // Passa o parágrafo inteiro para o jsPDF justificar automaticamente todas as linhas exceto a última
+    doc.text(limpo, x, cursorY, {
+      align: 'justify',
+      maxWidth,
+      lineHeightFactor: lineHeight / 3.5277,
+    });
 
-      if (ehUltimaLinha || palavras.length < 4) {
-        doc.text(linha, x, cursorY, { align: 'left' });
-      } else {
-        const linhaJustificada = linha.endsWith(' ') ? linha : `${linha} `;
-        doc.text(linhaJustificada, x, cursorY, {
-          align: 'justify',
-          maxWidth,
-        });
-      }
-      cursorY += lineHeight;
-    }
+    cursorY += linhas.length * lineHeight + lineHeight * 0.45;
   }
 
   return cursorY;
+}
+
+function enriquecerTextoNotificacaoComClausulas(
+  textoBase: string,
+  nc: NaoConformidade,
+  contrato: Contrato
+): string {
+  const jaTemReferenciaClausulaItem =
+    /Cláusula\s*\[[^\]]+\]\s*\/\s*Item\s*\[[^\]]+\]/i.test(textoBase);
+
+  if (jaTemReferenciaClausulaItem) {
+    return textoBase;
+  }
+
+  const contexto = `${nc.titulo} ${nc.descricao} ${nc.origem}`.toLowerCase();
+  const envolveSegurancaOuEpi =
+    /epi|seguran[cç]a|nr-|risco|acidente|prote[cç][aã]o|capacete|bota|luva|cinto|biológic/i.test(
+      contexto
+    );
+
+  const clausulas: string[] = [
+    '• Cláusula [Nº a confirmar no Contrato] / Item [Nº a confirmar no TR] — Obrigações da Contratada e Conformidade da Execução: estabelece o dever da contratada de executar o objeto com qualidade técnica, observando as normas técnicas aplicáveis, as especificações do Termo de Referência e as determinações da Fiscalização, corrigindo prontamente qualquer falha apontada.',
+  ];
+
+  if (envolveSegurancaOuEpi) {
+    clausulas.push(
+      '• Cláusula [Nº a confirmar no Contrato] / Item [Nº a confirmar no TR] — Segurança do Trabalho, Saúde Ocupacional e Uso de EPIs: determina que a contratada forneça gratuitamente, exija o uso adequado e fiscalize a utilização de Equipamentos de Proteção Individual (EPIs) e medidas de segurança em todas as frentes de serviço, prevenindo acidentes e riscos ocupacionais.'
+    );
+  }
+
+  clausulas.push(
+    '• Cláusula [Nº a confirmar no Contrato] / Item [Nº a confirmar no TR] — Prazos, Correção de Falhas e Responsabilidades: prevê a obrigação de cumprir os prazos estabelecidos para saneamento de irregularidades e apresentação de manifestação/evidências, respondendo a contratada pelos danos ou prejuízos decorrentes de falhas na execução.',
+    '• Cláusula [Nº a confirmar no Contrato] / Item [Nº a confirmar no TR] — Sanções Administrativas e Penalidades: dispõe sobre as penalidades cabíveis em caso de inexecução, atraso, descumprimento de determinações da Fiscalização ou reincidência, abrangendo advertência, multa, glosa de serviços irregulares ou não executados, retenção/bloqueio de medição ou pagamento e demais sanções legais e contratuais.'
+  );
+
+  if (textoBase.trim()) {
+    return [
+      textoBase.trim(),
+      '',
+      'REFERÊNCIA DE CLÁUSULAS E ITENS DO CONTRATO E DO TERMO DE REFERÊNCIA:',
+      ...clausulas,
+    ].join('\n');
+  }
+
+  return [
+    `NOTIFICAÇÃO DE NÃO CONFORMIDADE · ${nc.codigo} — ${nc.titulo}`,
+    `Contrato nº ${contrato.numero} | Contratada: ${contrato.contratada} (CNPJ ${contrato.cnpj})`,
+    `Origem: ${nc.origem} | Gravidade: ${nc.gravidade}${nc.reincidente ? ' | REINCIDENTE' : ''}`,
+    '',
+    '1. FATO CONSTATADO:',
+    nc.descricao,
+    '',
+    '2. CLÁUSULAS DO CONTRATO E DO TERMO DE REFERÊNCIA CITADAS:',
+    ...clausulas,
+    '',
+    '3. PRAZO PARA CORREÇÃO E MANIFESTAÇÃO:',
+    `Prazo limite fixado nesta notificação: ${formatDateBR(nc.dataLimite)} (providências corretivas imediatas e apresentação de evidências/manifestação formal).`,
+    '',
+    '4. CONSEQUÊNCIAS E SANÇÕES CABÍVEIS:',
+    'O descumprimento no prazo estipulado, a inexecução parcial/total ou a reincidência sujeitará a contratada às sanções previstas no Contrato, no Termo de Referência e na legislação aplicável, incluindo advertência, multa contratual, glosa de serviços irregulares ou não executados, retenção/bloqueio de medição ou pagamento e demais penalidades cabíveis.',
+  ].join('\n');
 }
 
 interface SignerField {
@@ -689,19 +747,16 @@ export async function gerarPdfNotificacaoNC(params: {
 
   y = getLastTableY(doc, y + 40) + 8;
 
-  const textoNotificacao =
-    nc.textoNotificacao?.trim() ||
-    [
-      `Fato constatado: ${nc.descricao}`,
-      `Cláusulas do Contrato e do Termo de Referência (Cláusula [nº a conferir no Contrato] / Item [nº a conferir no TR]): disposições aplicáveis às obrigações da contratada, execução dos serviços, prazos e sanções previstas no Contrato nº ${contrato.numero} e no Termo de Referência.`,
-      `Prazo para correção e manifestação: até ${formatDateBR(nc.dataLimite)}.`,
-      `Consequências e sanções cabíveis: o não atendimento no prazo estipulado ou a reincidência sujeitará a contratada às sanções contratuais previstas (advertência, multa, glosa, retenção/bloqueio e demais penalidades cabíveis).`,
-    ].join('\n\n');
+  const textoNotificacao = enriquecerTextoNotificacaoComClausulas(
+    nc.textoNotificacao?.trim() ?? '',
+    nc,
+    contrato
+  );
 
   const maxTextWidth = 176;
-  const lineHeight = 4.2;
-  const alturaTexto = calcularAlturaTextoJustificado(doc, textoNotificacao, maxTextWidth, lineHeight);
-  const notifBoxH = Math.max(24, alturaTexto + 12);
+  const lineHeight = 4.3;
+  const alturaTexto = calcularAlturaParagrafosJustificados(doc, textoNotificacao, maxTextWidth, lineHeight);
+  const notifBoxH = Math.max(28, alturaTexto + 12);
 
   if (y + notifBoxH > 272) {
     doc.addPage();
@@ -722,7 +777,7 @@ export async function gerarPdfNotificacaoNC(params: {
   doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
 
-  desenharTextoJustificado(doc, textoNotificacao, 17, y + 6.5, maxTextWidth, lineHeight);
+  desenharParagrafosJustificados(doc, textoNotificacao, 17, y + 6.5, maxTextWidth, lineHeight);
   y += notifBoxH + 8;
 
   if (nc.planoAcao) {
