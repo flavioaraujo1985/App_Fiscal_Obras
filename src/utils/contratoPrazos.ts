@@ -16,14 +16,18 @@ export interface RegistroParalisacao {
   criadoEm: string;
 }
 
+export interface ResumoParalisacoes {
+  diasParalisados: number;
+  emParalisacaoAtualmente: boolean;
+  ultimaDataEvento: string | null;
+}
+
 export function obterDataMaximaCincoAnos(dataInicioIso: string): Date | null {
   if (!dataInicioIso) return null;
   const partes = dataInicioIso.split('-').map(Number);
   if (partes.length !== 3) return null;
-
   const [ano, mes, dia] = partes;
   if (!ano || !mes || !dia) return null;
-
   const limite = new Date(ano + 5, mes - 1, dia);
   if (limite.getMonth() !== mes - 1) {
     limite.setDate(0);
@@ -41,55 +45,96 @@ export function formatarDataInput(data: Date): string {
 export function validarVigenciaAteCincoAnos(
   dataInicioIso: string,
   dataFimIso: string
-): { valido: boolean; mensagem?: string; maxDataIso?: string } {
-  if (!dataInicioIso || !dataFimIso) {
-    return {
-      valido: false,
-      mensagem: 'Preencha a data de início e a data de término da vigência.',
-    };
+): {
+  valido: boolean;
+  maxDataIso: string;
+  mensagem?: string;
+} {
+  const maxDate = obterDataMaximaCincoAnos(dataInicioIso);
+  if (!maxDate) {
+    return { valido: true, maxDataIso: '' };
   }
 
-  const inicio = new Date(`${dataInicioIso}T00:00:00`);
-  const fim = new Date(`${dataFimIso}T00:00:00`);
-  const limite = obterDataMaximaCincoAnos(dataInicioIso);
-
-  if (Number.isNaN(inicio.getTime()) || Number.isNaN(fim.getTime()) || !limite) {
+  const maxDataIso = formatarDataInput(maxDate);
+  if (dataFimIso && dataFimIso > maxDataIso) {
+    const [ano, mes, dia] = maxDataIso.split('-');
     return {
       valido: false,
-      mensagem: 'Data de vigência inválida.',
-    };
-  }
-
-  const maxDataIso = formatarDataInput(limite);
-
-  if (fim < inicio) {
-    return {
-      valido: false,
-      mensagem: 'O término da vigência não pode ser antes do início da vigência.',
       maxDataIso,
+      mensagem: `A vigência máxima permitida é de 5 anos a partir do início (até ${dia}/${mes}/${ano}).`,
     };
   }
 
-  const fimDoDiaLimite = new Date(
-    limite.getFullYear(),
-    limite.getMonth(),
-    limite.getDate(),
-    23,
-    59,
-    59,
-    999
-  );
+  return { valido: true, maxDataIso };
+}
 
-  if (fim > fimDoDiaLimite) {
+function parseDataIsoUtc(dataIso: string): number | null {
+  if (!dataIso) return null;
+  const partes = dataIso.split('-').map(Number);
+  if (partes.length !== 3) return null;
+  const [ano, mes, dia] = partes;
+  if (!ano || !mes || !dia) return null;
+  const ms = Date.UTC(ano, mes - 1, dia);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+export function calcularResumoParalisacoes(
+  registros: RegistroParalisacao[],
+  dataReferenciaIso = formatarDataInput(new Date())
+): ResumoParalisacoes {
+  if (!Array.isArray(registros) || registros.length === 0) {
     return {
-      valido: false,
-      mensagem: `O prazo de vigência não pode ultrapassar 5 anos (máximo: ${limite.toLocaleDateString('pt-BR')}).`,
-      maxDataIso,
+      diasParalisados: 0,
+      emParalisacaoAtualmente: false,
+      ultimaDataEvento: null,
     };
+  }
+
+  const ordenados = [...registros].sort((a, b) => {
+    const cmp = a.data.localeCompare(b.data);
+    if (cmp !== 0) return cmp;
+    return a.criadoEm.localeCompare(b.criadoEm);
+  });
+
+  const msPorDia = 1000 * 60 * 60 * 24;
+  let totalDias = 0;
+  let inicioParalisacaoMs: number | null = null;
+
+  for (const ev of ordenados) {
+    const evMs = parseDataIsoUtc(ev.data);
+    if (evMs === null) continue;
+
+    if (ev.tipo === 'PARALISACAO') {
+      if (inicioParalisacaoMs === null) {
+        inicioParalisacaoMs = evMs;
+      }
+    } else if (ev.tipo === 'REINICIO') {
+      if (inicioParalisacaoMs !== null && evMs >= inicioParalisacaoMs) {
+        totalDias += Math.round((evMs - inicioParalisacaoMs) / msPorDia);
+        inicioParalisacaoMs = null;
+      }
+    }
+  }
+
+  const emParalisacaoAtualmente = inicioParalisacaoMs !== null;
+  if (inicioParalisacaoMs !== null) {
+    const refMs = parseDataIsoUtc(dataReferenciaIso) ?? Date.now();
+    if (refMs >= inicioParalisacaoMs) {
+      totalDias += Math.round((refMs - inicioParalisacaoMs) / msPorDia);
+    }
   }
 
   return {
-    valido: true,
-    maxDataIso,
+    diasParalisados: totalDias,
+    emParalisacaoAtualmente,
+    ultimaDataEvento: ordenados[ordenados.length - 1]?.data ?? null,
   };
+}
+
+export function adicionarDiasIso(dataIso: string, diasExtras: number): string {
+  const baseMs = parseDataIsoUtc(dataIso);
+  if (baseMs === null) return dataIso;
+  const msPorDia = 1000 * 60 * 60 * 24;
+  const novaData = new Date(baseMs + diasExtras * msPorDia);
+  return formatarDataInput(novaData);
 }
