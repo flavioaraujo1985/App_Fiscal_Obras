@@ -196,6 +196,10 @@ function mapGravidade(criticidade: OcorrenciaRdo['criticidade']): GravidadeNC {
   return 'BAIXA';
 }
 
+function exigeNotificacaoAutomatica(criticidade: OcorrenciaRdo['criticidade']): boolean {
+  return criticidade === 'ALTA' || criticidade === 'CRITICA';
+}
+
 export default function OcorrenciasSection(props: {
   diario?: DiarioObra;
   rdo?: DiarioObra;
@@ -232,35 +236,10 @@ export default function OcorrenciasSection(props: {
 
   const ocorrenciasLista = diarioAtual.ocorrencias ?? [];
 
-  const handleAddOcorrencia = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (locked || !descricao.trim()) return;
-
-    const nova: OcorrenciaRdo = {
-      id: `oc-${Date.now()}`,
-      tipo,
-      criticidade,
-      descricao: descricao.trim(),
-      gerouNc: false,
-    };
-
-    await updateDiario(diarioAtual.id, {
-      ocorrencias: [...ocorrenciasLista, nova],
-    });
-    setDescricao('');
-    pushToast('success', 'Ocorrência registrada no RDO.');
-  };
-
-  const handleRemoverOcorrencia = async (ocId: string) => {
-    if (locked) return;
-    await updateDiario(diarioAtual.id, {
-      ocorrencias: ocorrenciasLista.filter((o) => o.id !== ocId),
-    });
-    setOcorrenciaParaExcluir(null);
-    pushToast('info', 'Ocorrência removida do RDO.');
-  };
-
-  const handleGerarNotificacaoENc = async (oc: OcorrenciaRdo) => {
+  const criarNotificacaoENcParaOcorrencia = async (
+    oc: OcorrenciaRdo,
+    listaBase: OcorrenciaRdo[]
+  ) => {
     const textoNotificacao = montarTextoNotificacaoRdo(
       oc,
       diarioAtual,
@@ -298,7 +277,7 @@ export default function OcorrenciasSection(props: {
       ncIdVinculada = criada.id;
 
       await updateDiario(diarioAtual.id, {
-        ocorrencias: ocorrenciasLista.map((item) =>
+        ocorrencias: listaBase.map((item) =>
           item.id === oc.id ? { ...item, gerouNc: true, ncId: criada.id } : item
         ),
       });
@@ -308,6 +287,46 @@ export default function OcorrenciasSection(props: {
       ocorrencia: { ...oc, gerouNc: true, ncId: ncIdVinculada },
       texto: textoNotificacao,
     });
+  };
+
+  const handleAddOcorrencia = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (locked || !descricao.trim()) return;
+
+    const automatica = exigeNotificacaoAutomatica(criticidade);
+    const nova: OcorrenciaRdo = {
+      id: `oc-${Date.now()}`,
+      tipo,
+      criticidade,
+      descricao: descricao.trim(),
+      gerouNc: false,
+    };
+
+    const atualizada = [...ocorrenciasLista, nova];
+    await updateDiario(diarioAtual.id, {
+      ocorrencias: atualizada,
+    });
+    setDescricao('');
+
+    if (automatica) {
+      await criarNotificacaoENcParaOcorrencia(nova, atualizada);
+      pushToast('success', `Ocorrência ${criticidade} registrada: notificação e NC geradas automaticamente.`);
+    } else {
+      pushToast('success', 'Ocorrência registrada no RDO.');
+    }
+  };
+
+  const handleRemoverOcorrencia = async (ocId: string) => {
+    if (locked) return;
+    await updateDiario(diarioAtual.id, {
+      ocorrencias: ocorrenciasLista.filter((o) => o.id !== ocId),
+    });
+    setOcorrenciaParaExcluir(null);
+    pushToast('info', 'Ocorrência removida do RDO.');
+  };
+
+  const handleGerarNotificacaoENc = async (oc: OcorrenciaRdo) => {
+    await criarNotificacaoENcParaOcorrencia(oc, ocorrenciasLista);
   };
 
   return (
@@ -361,7 +380,12 @@ export default function OcorrenciasSection(props: {
               />
             </div>
           </div>
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-500">
+              {exigeNotificacaoAutomatica(criticidade)
+                ? 'Criticidade ALTA/CRITICA: gera notificação e NC automaticamente ao registrar.'
+                : 'Criticidade BAIXA/MEDIA: registra no RDO e permite gerar notificação quando necessário.'}
+            </span>
             <button
               type="submit"
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
