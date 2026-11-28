@@ -38,6 +38,14 @@ export interface FotoPdfItem {
   contratoNumero?: string;
 }
 
+interface DocumentoEvidenciaPdfItem {
+  id: string;
+  tipoRotulo: string;
+  descricao: string;
+  data: string;
+  referenciaArquivo: string;
+}
+
 async function loadImageForPdf(
   url: string
 ): Promise<{ dataUrl: string; width: number; height: number } | null> {
@@ -373,20 +381,26 @@ function extrairFotosEvidenciaNc(nc: NaoConformidade, contrato: Contrato): FotoP
       ev.url ?? ev.imagemUrl ?? ev.fotoUrl ?? ev.arquivoUrl ?? ev.previewUrl ?? ''
     ).trim();
 
+    const ehTipoFotoExplicito =
+      tipoStr === 'FOTO' ||
+      tipoStr === 'IMAGEM' ||
+      tipoStr.includes('FOTO') ||
+      tipoStr.includes('IMAGEM');
+
+    const ehUrlImagem =
+      /^data:image\/|^blob:|^https?:\/\/.*\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(urlCandidate);
+
     const pareceImagem =
       Boolean(urlCandidate) &&
-      (tipoStr.includes('FOTO') ||
-        tipoStr.includes('IMAGEM') ||
-        tipoStr.includes('EVIDENCIA') ||
-        /^data:image\/|^blob:|^https?:\/\/.*\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(urlCandidate) ||
-        isLocalFileUrl(urlCandidate));
+      !urlCandidate.startsWith('#') &&
+      (ehTipoFotoExplicito || ehUrlImagem);
 
     if (!pareceImagem) continue;
 
     fotos.push({
       id: String(ev.id ?? `ev-foto-${i}`),
       url: urlCandidate,
-      categoria: String(ev.categoria ?? ev.tipo ?? 'EVIDÊNCIA DE NC'),
+      categoria: String(ev.categoria ?? ev.tipo ?? 'FOTO'),
       descricao: String(
         ev.descricao ?? ev.observacao ?? ev.titulo ?? `Evidência fotográfica da ${nc.codigo}.`
       ),
@@ -399,6 +413,91 @@ function extrairFotosEvidenciaNc(nc: NaoConformidade, contrato: Contrato): FotoP
   }
 
   return fotos;
+}
+
+function extrairDocumentosEvidenciaNc(nc: NaoConformidade): DocumentoEvidenciaPdfItem[] {
+  const evidencias = Array.isArray(nc.evidencias) ? nc.evidencias : [];
+  const docs: DocumentoEvidenciaPdfItem[] = [];
+
+  for (let i = 0; i < evidencias.length; i += 1) {
+    const ev = evidencias[i] as unknown as Record<string, unknown>;
+    const tipoStr = String(ev.tipo ?? 'OUTROS').toUpperCase();
+    const personalizado = String(ev.tipoPersonalizado ?? '').trim();
+    const urlCandidate = String(
+      ev.url ?? ev.arquivoUrl ?? ev.imagemUrl ?? ev.fotoUrl ?? ''
+    ).trim();
+
+    const ehTipoFotoExplicito =
+      tipoStr === 'FOTO' ||
+      tipoStr === 'IMAGEM' ||
+      tipoStr.includes('FOTO') ||
+      tipoStr.includes('IMAGEM');
+
+    const ehUrlImagem =
+      /^data:image\/|^blob:|^https?:\/\/.*\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(urlCandidate);
+
+    if (ehTipoFotoExplicito || ehUrlImagem) continue;
+
+    let tipoRotulo = tipoStr;
+    if (tipoStr === 'OUTROS' && personalizado) {
+      tipoRotulo =
+        personalizado.toUpperCase() === 'DOCUMENTO'
+          ? 'DOCUMENTO'
+          : `OUTROS (${personalizado.toUpperCase()})`;
+    }
+
+    const localId = isLocalFileUrl(urlCandidate) ? extractLocalFileId(urlCandidate) : '';
+    const referenciaArquivo = localId
+      ? `Arquivo local (${localId})`
+      : urlCandidate && !urlCandidate.startsWith('#')
+        ? urlCandidate
+        : 'Registro sem arquivo anexado';
+
+    docs.push({
+      id: String(ev.id ?? `ev-doc-${i}`),
+      tipoRotulo,
+      descricao: String(ev.descricao ?? ev.observacao ?? ev.titulo ?? 'Documento anexado').trim(),
+      data: String(ev.data ?? ev.dataHora ?? nc.dataRegistro ?? ''),
+      referenciaArquivo,
+    });
+  }
+
+  return docs;
+}
+
+function drawDocumentosBlock(
+  doc: jsPDF,
+  startY: number,
+  documentos: DocumentoEvidenciaPdfItem[]
+): number {
+  if (documentos.length === 0) return startY;
+
+  let y = startY + 8;
+  if (y > 235) {
+    doc.addPage();
+    y = 20;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(0, 74, 143);
+  doc.text(`DOCUMENTOS E ANEXOS DA NÃO CONFORMIDADE (${documentos.length} item(ns))`, 14, y);
+
+  autoTable(doc, {
+    startY: y + 3,
+    theme: 'grid',
+    styles: { fontSize: 8.2, cellPadding: 2.4 },
+    headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
+    head: [['Tipo / Anexo', 'Descrição', 'Data', 'Arquivo / Referência']],
+    body: documentos.map((d, idx) => [
+      `ANEXO ${(idx + 1).toString().padStart(2, '0')} · ${d.tipoRotulo}`,
+      d.descricao || '—',
+      d.data ? formatDateBR(d.data) : '—',
+      d.referenciaArquivo,
+    ]),
+  });
+
+  return getLastTableY(doc, y + 24);
 }
 
 interface SignerField {
@@ -826,6 +925,11 @@ export async function gerarPdfNotificacaoNC(params: {
       fotosEvidencia,
       'EVIDÊNCIAS FOTOGRÁFICAS DA NÃO CONFORMIDADE'
     );
+  }
+
+  const documentosEvidencia = extrairDocumentosEvidenciaNc(nc);
+  if (documentosEvidencia.length > 0) {
+    y = drawDocumentosBlock(doc, y, documentosEvidencia);
   }
 
   if (nc.planoAcao) {
