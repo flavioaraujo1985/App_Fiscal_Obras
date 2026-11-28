@@ -636,7 +636,44 @@ export async function gerarPdfNotificacaoNC(params: {
 
   y = getLastTableY(doc, y + 40) + 8;
 
+  const textoNotificacao =
+    nc.textoNotificacao?.trim() ||
+    [
+      `Fato constatado: ${nc.descricao}`,
+      `Cláusulas do Contrato e do Termo de Referência: cláusulas aplicáveis às obrigações da contratada, execução dos serviços, prazos e sanções previstas no Contrato nº ${contrato.numero} e no Termo de Referência.`,
+      `Prazo para correção e manifestação: até ${formatDateBR(nc.dataLimite)}.`,
+      `Consequências e sanções cabíveis: o não atendimento no prazo estipulado ou a reincidência sujeitará a contratada às sanções contratuais previstas (advertência, multa, glosa, retenção/bloqueio e demais penalidades cabíveis).`,
+    ].join('\n\n');
+
+  const notifLines = doc.splitTextToSize(textoNotificacao, 176);
+  const notifBoxH = Math.max(24, notifLines.length * 4.2 + 12);
+
+  if (y + notifBoxH > 272) {
+    doc.addPage();
+    y = 20;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(0, 74, 143);
+  doc.text('Notificação Formal — Cláusulas, Prazo e Consequências', 14, y);
+  y += 4;
+
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(14, y, 182, notifBoxH, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(notifLines, 17, y + 6);
+  y += notifBoxH + 8;
+
   if (nc.planoAcao) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
     doc.text('Plano de Ação Corretiva (5W2H)', 14, y);
@@ -655,6 +692,11 @@ export async function gerarPdfNotificacaoNC(params: {
       ],
     });
     y = getLastTableY(doc, y + 40) + 8;
+  }
+
+  if (y > 235) {
+    doc.addPage();
+    y = 20;
   }
 
   doc.setFont('helvetica', 'bold');
