@@ -1,4 +1,13 @@
-import { AlertTriangle, CheckCircle2, FileText, Plus, ShieldAlert, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Edit3,
+  FileText,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../../components/ConfirmDialog';
@@ -216,6 +225,12 @@ export default function OcorrenciasSection(props: {
   const [tipo, setTipo] = useState<OcorrenciaRdo['tipo']>('SEGURANCA');
   const [criticidade, setCriticidade] = useState<OcorrenciaRdo['criticidade']>('ALTA');
   const [descricao, setDescricao] = useState('');
+
+  const [editandoOc, setEditandoOc] = useState<OcorrenciaRdo | null>(null);
+  const [editTipo, setEditTipo] = useState<OcorrenciaRdo['tipo']>('SEGURANCA');
+  const [editCriticidade, setEditCriticidade] = useState<OcorrenciaRdo['criticidade']>('ALTA');
+  const [editDescricao, setEditDescricao] = useState('');
+
   const [notificacaoModal, setNotificacaoModal] = useState<{
     ocorrencia: OcorrenciaRdo;
     texto: string;
@@ -235,6 +250,36 @@ export default function OcorrenciasSection(props: {
     : [];
 
   const ocorrenciasLista = diarioAtual.ocorrencias ?? [];
+
+  const abrirEdicao = (oc: OcorrenciaRdo) => {
+    setEditandoOc(oc);
+    setEditTipo(oc.tipo);
+    setEditCriticidade(oc.criticidade);
+    setEditDescricao(oc.descricao);
+  };
+
+  const handleSalvarEdicao = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (locked || !editandoOc || !editDescricao.trim()) return;
+
+    const atualizadaItem: OcorrenciaRdo = {
+      ...editandoOc,
+      tipo: editTipo,
+      criticidade: editCriticidade,
+      descricao: editDescricao.trim(),
+    };
+
+    const novaLista = ocorrenciasLista.map((item) =>
+      item.id === editandoOc.id ? atualizadaItem : item
+    );
+
+    await updateDiario(diarioAtual.id, {
+      ocorrencias: novaLista,
+    });
+
+    setEditandoOc(null);
+    pushToast('success', 'Ocorrência atualizada no RDO.');
+  };
 
   const criarNotificacaoENcParaOcorrencia = async (
     oc: OcorrenciaRdo,
@@ -310,7 +355,10 @@ export default function OcorrenciasSection(props: {
 
     if (automatica) {
       await criarNotificacaoENcParaOcorrencia(nova, atualizada);
-      pushToast('success', `Ocorrência ${criticidade} registrada: notificação e NC geradas automaticamente.`);
+      pushToast(
+        'success',
+        `Ocorrência ${criticidade} registrada: notificação e NC geradas automaticamente.`
+      );
     } else {
       pushToast('success', 'Ocorrência registrada no RDO.');
     }
@@ -404,7 +452,10 @@ export default function OcorrenciasSection(props: {
           </div>
         ) : (
           ocorrenciasLista.map((oc) => (
-            <div key={oc.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              key={oc.id}
+              className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
@@ -434,20 +485,118 @@ export default function OcorrenciasSection(props: {
                   <span>{oc.gerouNc ? 'Ver Notificação / NC' : 'Notificar e Gerar NC'}</span>
                 </button>
                 {!locked && (
-                  <button
-                    type="button"
-                    onClick={() => setOcorrenciaParaExcluir(oc)}
-                    className="p-1.5 text-slate-400 hover:text-red-600 rounded"
-                    aria-label="Excluir ocorrência"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => abrirEdicao(oc)}
+                      className="p-1.5 text-slate-400 hover:text-[#004A8F] rounded"
+                      aria-label="Editar ocorrência"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOcorrenciaParaExcluir(oc)}
+                      className="p-1.5 text-slate-400 hover:text-red-600 rounded"
+                      aria-label="Excluir ocorrência"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </>
                 )}
               </div>
             </div>
           ))
         )}
       </div>
+
+      {editandoOc && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSalvarEdicao}
+            className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 shadow-lg space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-semibold text-slate-900">Editar Ocorrência do RDO</h3>
+              <button
+                type="button"
+                onClick={() => setEditandoOc(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
+                <select
+                  value={editTipo}
+                  onChange={(e) => setEditTipo(e.target.value as OcorrenciaRdo['tipo'])}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                >
+                  <option value="SEGURANCA">SEGURANCA</option>
+                  <option value="CHUVA">CHUVA</option>
+                  <option value="FALTA_MATERIAL">FALTA_MATERIAL</option>
+                  <option value="EQUIPAMENTO">EQUIPAMENTO</option>
+                  <option value="INTERFERENCIA">INTERFERENCIA</option>
+                  <option value="OUTROS">OUTROS</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Criticidade
+                </label>
+                <select
+                  value={editCriticidade}
+                  onChange={(e) =>
+                    setEditCriticidade(e.target.value as OcorrenciaRdo['criticidade'])
+                  }
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                >
+                  <option value="BAIXA">BAIXA</option>
+                  <option value="MEDIA">MEDIA</option>
+                  <option value="ALTA">ALTA</option>
+                  <option value="CRITICA">CRITICA</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Descrição da Ocorrência *
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={editDescricao}
+                onChange={(e) => setEditDescricao(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setEditandoOc(null)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
+              >
+                Salvar Alterações
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {notificacaoModal && (
         <div
