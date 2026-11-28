@@ -25,13 +25,9 @@ const TIPOS_DOC_CONTRATUAIS: TipoDocumento[] = [
 function pareceTextoLegivel(trecho: string): boolean {
   const limpo = trecho.trim();
   if (limpo.length < 20) return false;
-
-  // Bloqueia sequências comuns de streams compactados/codificados ou sintaxe de código
   if (/[|~{}\[\]^`\\=<>_*#@$%&]/.test(limpo)) return false;
-
   const palavras = limpo.match(/[A-Za-zÀ-ÿ]{3,}/g) ?? [];
   if (palavras.length < 4) return false;
-
   const letrasEEspacos = (limpo.match(/[A-Za-zÀ-ÿ\s]/g) ?? []).length;
   if (letrasEEspacos / limpo.length < 0.82) return false;
 
@@ -54,6 +50,30 @@ function extrairTrechosPorTermos(texto: string, termos: string[]): string[] {
   });
 
   return Array.from(new Set(encontrados)).slice(0, 3);
+}
+
+function descreverClausulasExpressasRdo(ocorrencia: OcorrenciaRdo): string[] {
+  const contexto = `${ocorrencia.tipo} ${ocorrencia.criticidade} ${ocorrencia.descricao}`.toLowerCase();
+  const envolveSegurancaOuEpi =
+    ocorrencia.tipo === 'SEGURANCA' ||
+    /epi|seguran[cç]a|nr-|risco|acidente|prote[cç][aã]o|capacete|bota|luva|cinto/i.test(contexto);
+
+  const clausulas: string[] = [
+    '• Cláusula de Obrigações da Contratada e Conformidade da Execução: estabelece o dever da contratada de executar os serviços estritamente conforme as especificações técnicas, normas vigentes, boas práticas de engenharia e determinações da Fiscalização, corrigindo prontamente qualquer falha apontada.',
+  ];
+
+  if (envolveSegurancaOuEpi) {
+    clausulas.push(
+      '• Cláusula de Segurança do Trabalho, Saúde Ocupacional e Uso de EPIs: determina que a contratada forneça gratuitamente, exija o uso adequado e fiscalize a utilização de Equipamentos de Proteção Individual (EPIs) e medidas de segurança em todas as frentes de serviço, prevenindo acidentes e riscos ocupacionais.'
+    );
+  }
+
+  clausulas.push(
+    '• Cláusula de Prazos, Correção de Falhas e Responsabilidades: prevê a obrigação de cumprir os prazos estabelecidos para saneamento de irregularidades e apresentação de manifestação/evidências, respondendo a contratada pelos danos ou prejuízos decorrentes de falhas na execução.',
+    '• Cláusula de Sanções Administrativas e Penalidades: dispõe sobre as penalidades cabíveis em caso de inexecução, atraso, descumprimento de determinações da Fiscalização ou reincidência, abrangendo advertência, multa, glosa de serviços irregulares ou não executados, retenção/bloqueio de medição ou pagamento e demais sanções legais e contratuais.'
+  );
+
+  return clausulas;
 }
 
 function montarTextoNotificacaoRdo(
@@ -86,7 +106,7 @@ function montarTextoNotificacaoRdo(
     'impedimento',
   ];
 
-  const linhasClausulas: string[] = [];
+  const linhasClausulas: string[] = descreverClausulasExpressasRdo(ocorrencia);
   const linhasPrazoExtra: string[] = [];
   const linhasConsequenciaExtra: string[] = [];
 
@@ -99,13 +119,15 @@ function montarTextoNotificacaoRdo(
       return palavrasChave.some((palavra) => baixa.includes(palavra));
     });
 
-    const selecionadas = casadas.length > 0 ? casadas.slice(0, 3) : listaClausulas.slice(0, 3);
+    const selecionadas = casadas.length > 0 ? casadas.slice(0, 2) : listaClausulas.slice(0, 2);
 
     if (selecionadas.length > 0) {
-      linhasClausulas.push(`• [${doc.tipo} — ${doc.nome}]: ${selecionadas.join(' ; ')}`);
+      linhasClausulas.push(
+        `• Trecho extraído de [${doc.tipo} — ${doc.nome}]: ${selecionadas.join(' ; ')}`
+      );
     } else {
       linhasClausulas.push(
-        `• [${doc.tipo} — ${doc.nome}]: Cláusulas de obrigações da contratada, execução, prazos e sanções constantes no documento anexado.`
+        `• Referência documental [${doc.tipo} — ${doc.nome}]: documento integrante do ajuste (sem texto legível extraído automaticamente do arquivo, aplicando-se as disposições expressas acima).`
       );
     }
 
@@ -118,10 +140,7 @@ function montarTextoNotificacaoRdo(
     }
   }
 
-  const blocoClausulas =
-    linhasClausulas.length > 0
-      ? linhasClausulas.join('\n')
-      : '• Cláusulas do Contrato e do Termo de Referência referentes às obrigações da contratada, execução e segurança/qualidade.';
+  const blocoClausulas = linhasClausulas.join('\n');
 
   const blocoPrazo = [
     'Prazo de até 5 (cinco) dias úteis — ou o prazo específico previsto no Contrato e no Termo de Referência — para correção da falha e apresentação de justificativa/comprovação à Fiscalização.',
@@ -129,7 +148,7 @@ function montarTextoNotificacaoRdo(
   ].join('\n');
 
   const blocoConsequencias = [
-    'O não atendimento no prazo estipulado ou a reincidência sujeitará a contratada às penalidades previstas no Contrato, no Termo de Referência e na legislação aplicável (como advertência, multa contratual, glosa de serviços não executados ou irregulares, retenção/apuração de responsabilidades e demais sanções cabíveis).',
+    'O não atendimento no prazo estipulado ou a reincidência sujeitará a contratada às sanções previstas no Contrato, no Termo de Referência e na legislação aplicável (como advertência, multa contratual, glosa de serviços não executados ou irregulares, retenção/apuração de responsabilidades e demais sanções cabíveis).',
     ...Array.from(new Set(linhasConsequenciaExtra)).slice(0, 3),
   ].join('\n');
 
