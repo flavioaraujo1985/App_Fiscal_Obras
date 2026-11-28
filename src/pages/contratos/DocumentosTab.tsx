@@ -8,6 +8,10 @@ import { formatDateBR } from '../../utils/engineering';
 
 const TIPOS_DOC: TipoDocumento[] = [
   'CONTRATO',
+  'TERMO_REFERENCIA',
+  'ORDEM_SERVICO',
+  'ADITIVO',
+  'APOSTILAMENTO',
   'ART',
   'RRT',
   'CRONOGRAMA',
@@ -19,17 +23,80 @@ const TIPOS_DOC: TipoDocumento[] = [
   'OFICIO',
 ];
 
+function extrairClausulasSimples(texto: string): string[] {
+  if (!texto.trim()) return [];
+  const linhas = texto
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const encontradas = linhas.filter((linha) =>
+    /^(cl[aá]usula|item|subcl[aá]usula|se[cç][aã]o|art\.?|par[aá]grafo)/i.test(linha)
+  );
+
+  const unicas = Array.from(new Set(encontradas)).slice(0, 40);
+  if (unicas.length > 0) return unicas;
+
+  return texto
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 25)
+    .slice(0, 15);
+}
+
+async function lerConteudoDocumento(file: File): Promise<{ textoExtraido?: string; clausulas?: string[] }> {
+  try {
+    if (file.type.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(file.name)) {
+      const texto = await file.text();
+      const limpo = texto.slice(0, 20000);
+      return {
+        textoExtraido: limpo,
+        clausulas: extrairClausulasSimples(limpo),
+      };
+    }
+
+    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let bruto = '';
+      for (let i = 0; i < bytes.length; i += 1) {
+        const code = bytes[i];
+        if ((code >= 32 && code <= 126) || code === 10 || code === 13) {
+          bruto += String.fromCharCode(code);
+        }
+      }
+      const matches = bruto.match(/\(([^()]{4,240})\)/g) ?? [];
+      const textoPdf = matches
+        .map((m) => m.slice(1, -1).replace(/\\[nr()]/g, ' ').trim())
+        .filter((t) => /[A-Za-zÀ-ÿ]{3,}/.test(t))
+        .join('\n')
+        .slice(0, 20000);
+
+      if (textoPdf.trim()) {
+        return {
+          textoExtraido: textoPdf,
+          clausulas: extrairClausulasSimples(textoPdf),
+        };
+      }
+    }
+  } catch {
+    // Em PDFs escaneados/criptografados ou imagens, segue sem bloquear o salvamento
+  }
+
+  return {};
+}
+
 export default function DocumentosTab({ contrato }: { contrato: Contrato }) {
   const { db, addDocumento, updateDocumento, deleteDocumento } = useFiscalStore();
   const [tipoFilter, setTipoFilter] = useState<'ALL' | TipoDocumento>('ALL');
   const [nome, setNome] = useState('');
-  const [tipo, setTipo] = useState<TipoDocumento>('ART');
+  const [tipo, setTipo] = useState<TipoDocumento>('CONTRATO');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editNome, setEditNome] = useState('');
-  const [editTipo, setEditTipo] = useState<TipoDocumento>('ART');
+  const [editTipo, setEditTipo] = useState<TipoDocumento>('CONTRATO');
   const [editData, setEditData] = useState('');
   const [editFile, setEditFile] = useState<File | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -55,10 +122,13 @@ export default function DocumentosTab({ contrato }: { contrato: Contrato }) {
     try {
       let url = `#doc-${Date.now()}`;
       let tamanho = 'Registro local';
+      let extraido: { textoExtraido?: string; clausulas?: string[] } = {};
+
       if (selectedFile) {
         const stored = await deviceStorage.saveFileToDevice(selectedFile);
         url = stored.url;
         tamanho = formatBytesBR(stored.size);
+        extraido = await lerConteudoDocumento(selectedFile);
       }
 
       await addDocumento({
@@ -68,6 +138,8 @@ export default function DocumentosTab({ contrato }: { contrato: Contrato }) {
         url,
         dataUpload: new Date().toISOString().slice(0, 10),
         tamanho,
+        textoExtraido: extraido.textoExtraido,
+        clausulas: extraido.clausulas,
       });
       setNome('');
       setSelectedFile(null);
@@ -90,17 +162,26 @@ export default function DocumentosTab({ contrato }: { contrato: Contrato }) {
     try {
       let url = d.url;
       let tamanho = d.tamanho;
+      let textoExtraido = d.textoExtraido;
+      let clausulas = d.clausulas;
+
       if (editFile) {
         const stored = await deviceStorage.saveFileToDevice(editFile);
         url = stored.url;
         tamanho = formatBytesBR(stored.size);
+        const extraido = await lerConteudoDocumento(editFile);
+        textoExtraido = extraido.textoExtraido;
+        clausulas = extraido.clausulas;
       }
+
       await updateDocumento(d.id, {
         nome: editNome.trim(),
         tipo: editTipo,
         dataUpload: editData || d.dataUpload,
         url,
         tamanho,
+        textoExtraido,
+        clausulas,
       });
       setEditingId(null);
       setEditFile(null);
@@ -124,7 +205,7 @@ export default function DocumentosTab({ contrato }: { contrato: Contrato }) {
               required
               value={nome}
               onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex: ART Complementar de Estrutura Metálica"
+              placeholder="Ex: Termo de Referência / Contrato / Ordem de Serviço"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
             />
           </div>
@@ -279,6 +360,9 @@ export default function DocumentosTab({ contrato }: { contrato: Contrato }) {
                         <div className="text-xs text-slate-500">
                           {d.tipo} · {formatDateBR(d.dataUpload)}
                           {d.tamanho ? ` · ${d.tamanho}` : ''}
+                          {d.clausulas && d.clausulas.length > 0
+                            ? ` · ${d.clausulas.length} cláusula(s) mapeada(s)`
+                            : ''}
                           {isLocalFileUrl(d.url) ? ' · Salvo no dispositivo' : ''}
                         </div>
                       </div>
