@@ -1,5 +1,5 @@
-import { Check, Download, Edit, FileText, Plus, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { Check, Download, Edit, FileText, Paperclip, Plus, Trash2, X } from 'lucide-react';
+import { useRef, useState } from 'react';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import LocalImage from '../../components/LocalImage';
 import { deviceStorage, isLocalFileUrl } from '../../services/deviceStorage';
@@ -52,8 +52,8 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
   const [tipoPersonalizado, setTipoPersonalizado] = useState('');
   const [descricao, setDescricao] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [fileInputKey, setFileInputKey] = useState(0);
   const [saving, setSaving] = useState(false);
+  const addFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTipo, setEditTipo] = useState<OpcaoTipoEvidencia>('FOTO');
@@ -63,6 +63,7 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
   const [editFile, setEditFile] = useState<File | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<Evidencia | null>(null);
+  const editFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0] ?? null;
@@ -92,7 +93,9 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
       setDescricao('');
       setTipoPersonalizado('');
       setSelectedFile(null);
-      setFileInputKey((k) => k + 1);
+      if (addFileInputRef.current) {
+        addFileInputRef.current.value = '';
+      }
     } finally {
       setSaving(false);
     }
@@ -197,21 +200,25 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
               {tipo === 'DOCUMENTO' ? 'Documento no Dispositivo' : 'Arquivo no Celular'}
             </label>
             <input
-              key={fileInputKey}
+              ref={addFileInputRef}
               type="file"
               accept="*/*"
               onChange={handleFile}
-              className="w-full text-xs text-slate-600"
+              className="hidden"
             />
-            {selectedFile ? (
-              <p className="text-[11px] font-medium text-emerald-700 truncate mt-1">
-                Arquivo anexado: {selectedFile.name}
-              </p>
-            ) : (
-              <p className="text-[11px] text-slate-400 mt-1">
-                Nenhum arquivo selecionado
-              </p>
-            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => addFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200 shrink-0"
+              >
+                <Paperclip className="w-3.5 h-3.5" />
+                <span>Escolher arquivo</span>
+              </button>
+              <span className="text-xs text-slate-500 truncate">
+                {selectedFile ? selectedFile.name : 'Nenhum arquivo escolhido'}
+              </span>
+            </div>
           </div>
         </div>
         <div className="flex justify-end">
@@ -311,16 +318,25 @@ export default function EvidenciasSection({ nc }: { nc: NaoConformidade }) {
                         Substituir arquivo (opcional)
                       </label>
                       <input
+                        ref={editFileInputRef}
                         type="file"
                         accept="*/*"
                         onChange={(e) => setEditFile(e.target.files?.[0] ?? null)}
-                        className="w-full text-xs text-slate-600"
+                        className="hidden"
                       />
-                      {editFile && (
-                        <p className="text-[11px] font-medium text-emerald-700 truncate mt-1">
-                          Novo arquivo: {editFile.name}
-                        </p>
-                      )}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => editFileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 shrink-0"
+                        >
+                          <Paperclip className="w-3.5 h-3.5" />
+                          <span>Escolher arquivo</span>
+                        </button>
+                        <span className="text-xs text-slate-500 truncate">
+                          {editFile ? editFile.name : 'Nenhum arquivo escolhido'}
+                        </span>
+                      </div>
                     </div>
                     <div className="flex justify-end gap-2">
                       <button
