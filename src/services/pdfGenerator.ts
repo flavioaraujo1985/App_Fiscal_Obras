@@ -15,6 +15,7 @@ import type {
   ProcessoPagamentoGEFISPAG,
   TermoRecebimento,
 } from '../types';
+import type { RegistroParalisacao } from '../utils/contratoPrazos';
 import {
   calcularAvaliacaoDesempenho,
   calcularSaldoContrato,
@@ -47,6 +48,17 @@ interface DocumentoEvidenciaPdfItem {
   referenciaArquivo: string;
   localFileId?: string;
   nomeArquivo?: string;
+}
+
+function obterParalisacoesContratoLocal(contratoId: string): RegistroParalisacao[] {
+  try {
+    const raw = localStorage.getItem('fiscalobra_paralisacoes_v1');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Record<string, RegistroParalisacao[]>;
+    return Array.isArray(parsed[contratoId]) ? parsed[contratoId] : [];
+  } catch {
+    return [];
+  }
 }
 
 async function loadImageForPdf(
@@ -1248,10 +1260,18 @@ export async function gerarPdfFichaContrato(params: {
   medicoes: Medicao[];
   ncs: NaoConformidade[];
   config: ConfiguracoesSistema;
+  prazoExecucaoDias?: number;
+  paralisacoes?: RegistroParalisacao[];
 }): Promise<void> {
   const { contrato, aditivos, garantias, medicoes, ncs, config } = params;
   const doc = new jsPDF();
   const saldo = calcularSaldoContrato(contrato, aditivos, medicoes);
+
+  const prazoDias =
+    params.prazoExecucaoDias ??
+    (contrato as unknown as { prazoExecucaoDias?: number }).prazoExecucaoDias;
+  const eventosParalisacao =
+    params.paralisacoes ?? obterParalisacoesContratoLocal(contrato.id);
 
   let y = addHeader(
     doc,
@@ -1260,27 +1280,67 @@ export async function gerarPdfFichaContrato(params: {
     `${contrato.contratada} · Processo ${contrato.processo} · ${contrato.municipio}`
   );
 
+  const fichaRows: string[][] = [
+    ['Objeto', contrato.objeto],
+    [
+      'Vigência / Status',
+      `${formatDateBR(contrato.dataInicio)} a ${formatDateBR(contrato.dataFim)} · ${contrato.status}`,
+    ],
+  ];
+
+  if (prazoDias && prazoDias > 0) {
+    fichaRows.push(['Prazo de Execução', `${prazoDias} dias`]);
+  }
+
+  fichaRows.push(
+    ['Fiscal / Gestor', `${contrato.fiscal} · ${contrato.gestor}`],
+    [
+      'Valor Inicial / Aditivos',
+      `${formatCurrencyBR(saldo.valorInicial)} / ${formatCurrencyBR(saldo.totalAditivosValor)}`,
+    ],
+    [
+      'Valor Atual / Executado / Saldo',
+      `${formatCurrencyBR(saldo.valorAtual)} / ${formatCurrencyBR(saldo.executado)} (${saldo.percentual.toFixed(1)}%) / ${formatCurrencyBR(saldo.saldo)}`,
+    ]
+  );
+
   autoTable(doc, {
     startY: y + 2,
     theme: 'grid',
     styles: { fontSize: 8.5, cellPadding: 2.5 },
-    body: [
-      ['Objeto', contrato.objeto],
-      ['Vigência / Status', `${formatDateBR(contrato.dataInicio)} a ${formatDateBR(contrato.dataFim)} · ${contrato.status}`],
-      ['Fiscal / Gestor', `${contrato.fiscal} · ${contrato.gestor}`],
-      ['Valor Inicial / Aditivos', `${formatCurrencyBR(saldo.valorInicial)} / ${formatCurrencyBR(saldo.totalAditivosValor)}`],
-      ['Valor Atual / Executado / Saldo', `${formatCurrencyBR(saldo.valorAtual)} / ${formatCurrencyBR(saldo.executado)} (${saldo.percentual.toFixed(1)}%) / ${formatCurrencyBR(saldo.saldo)}`],
-    ],
+    body: fichaRows,
   });
 
   y = getLastTableY(doc, y + 36) + 8;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.text(`Resumo: ${medicoes.length} Medição(ões) · ${aditivos.length} Aditivo(s) · ${garantias.length} Garantia(s) · ${ncs.length} NC(s)`, 14, y);
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    `Resumo: ${medicoes.length} Medição(ões) · ${aditivos.length} Aditivo(s) · ${garantias.length} Garantia(s) · ${ncs.length} NC(s) · ${eventosParalisacao.length} Paralisação(ões)/Reinício(s)`,
+    14,
+    y
+  );
+
+  if (eventosParalisacao.length > 0) {
+    autoTable(doc, {
+      startY: y + 4,
+      theme: 'striped',
+      styles: { fontSize: 8 },
+      headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
+      head: [['Tipo', 'Data', 'Motivo / Justificativa', 'Comprovante']],
+      body: eventosParalisacao.map((ev) => [
+        ev.tipo === 'PARALISACAO' ? 'PARALISAÇÃO' : 'REINÍCIO',
+        ev.data ? formatDateBR(ev.data) : '—',
+        ev.motivo || '—',
+        ev.anexo?.nome ?? 'Sem anexo',
+      ]),
+    });
+    y = getLastTableY(doc, y + 26);
+  }
 
   if (medicoes.length > 0) {
     autoTable(doc, {
-      startY: y + 4,
+      startY: y + 5,
       theme: 'striped',
       styles: { fontSize: 8 },
       headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
