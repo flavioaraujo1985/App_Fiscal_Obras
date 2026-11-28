@@ -3,6 +3,7 @@ import {
   Check,
   CheckSquare,
   Edit3,
+  Eye,
   FileDown,
   FileSpreadsheet,
   Paperclip,
@@ -135,6 +136,11 @@ export default function ContratoDetalhe() {
   const [arquivoComprovante, setArquivoComprovante] = useState<File | null>(null);
   const [salvandoEvento, setSalvandoEvento] = useState(false);
   const comprovanteInputRef = useRef<HTMLInputElement | null>(null);
+  const [previewComprovante, setPreviewComprovante] = useState<{
+    nome: string;
+    url: string;
+    mimeType: string;
+  } | null>(null);
 
   const [itemCodigo, setItemCodigo] = useState('');
   const [itemDesc, setItemDesc] = useState('');
@@ -279,6 +285,34 @@ export default function ContratoDetalhe() {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+  };
+
+  const fecharPreviewComprovante = () => {
+    if (previewComprovante?.url.startsWith('blob:')) {
+      URL.revokeObjectURL(previewComprovante.url);
+    }
+    setPreviewComprovante(null);
+  };
+
+  const handlePreVisualizarComprovante = async (anexo: AnexoParalisacao) => {
+    const fileId = anexo.url.startsWith('local://')
+      ? anexo.url.replace('local://', '')
+      : anexo.id;
+    const stored = await deviceStorage.getFile(fileId);
+    if (!stored) {
+      pushToast('error', 'Arquivo comprobatório não encontrado no armazenamento local.');
+      return;
+    }
+    if (previewComprovante?.url.startsWith('blob:')) {
+      URL.revokeObjectURL(previewComprovante.url);
+    }
+    const mimeType = stored.mimeType || stored.blob.type || anexo.tipoMime || '';
+    const blobUrl = URL.createObjectURL(stored.blob);
+    setPreviewComprovante({
+      nome: stored.name || anexo.nome,
+      url: blobUrl,
+      mimeType,
+    });
   };
 
   const handleExcluirEvento = (eventoId: string) => {
@@ -929,14 +963,24 @@ export default function ContratoDetalhe() {
                     </div>
                     <p className="text-sm text-slate-900">{ev.motivo}</p>
                     {ev.anexo && (
-                      <button
-                        type="button"
-                        onClick={() => void handleBaixarComprovante(ev.anexo!)}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#004A8F] hover:underline"
-                      >
-                        <Paperclip className="w-3.5 h-3.5" />
-                        <span>Comprovante: {ev.anexo.nome}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void handlePreVisualizarComprovante(ev.anexo!)}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#00897B] hover:underline"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Visualizar comprovante</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleBaixarComprovante(ev.anexo!)}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#004A8F] hover:underline"
+                        >
+                          <Paperclip className="w-3.5 h-3.5" />
+                          <span>Baixar: {ev.anexo.nome}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -1395,6 +1439,61 @@ export default function ContratoDetalhe() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {previewComprovante && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-lg max-w-3xl w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h2 className="text-sm font-bold text-slate-900 truncate pr-4">
+                Comprovante: {previewComprovante.nome}
+              </h2>
+              <button
+                type="button"
+                onClick={fecharPreviewComprovante}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-[70vh] overflow-auto flex items-center justify-center bg-slate-50 border border-slate-200 rounded-md p-2">
+              {previewComprovante.mimeType.includes('pdf') ||
+              previewComprovante.nome.toLowerCase().endsWith('.pdf') ? (
+                <iframe
+                  src={previewComprovante.url}
+                  title={previewComprovante.nome}
+                  className="w-full h-[62vh] border-0"
+                />
+              ) : previewComprovante.mimeType.startsWith('image/') ||
+                /\.(png|jpe?g|webp|gif)$/i.test(previewComprovante.nome) ? (
+                <img
+                  src={previewComprovante.url}
+                  alt={previewComprovante.nome}
+                  className="max-h-[64vh] w-auto object-contain rounded"
+                />
+              ) : (
+                <div className="py-10 text-center text-sm text-slate-600">
+                  Pré-visualização indisponível para este formato. Use a opção de baixar o arquivo.
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={fecharPreviewComprovante}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+              >
+                Fechar
+              </button>
+            </div>
           </div>
         </div>
       )}
