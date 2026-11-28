@@ -1,4 +1,4 @@
-import { ArrowLeft, Edit, FileDown, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Copy, Edit, FileDown, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
@@ -6,11 +6,137 @@ import ConfirmDialog from '../../components/ConfirmDialog';
 import StatusTag from '../../components/StatusTag';
 import { gerarPdfNotificacaoNC } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
-import type { GravidadeNC, OrigemNC, StatusNC } from '../../types';
+import type {
+  Contrato,
+  Documento,
+  GravidadeNC,
+  NaoConformidade,
+  OrigemNC,
+  StatusNC,
+  TipoDocumento,
+} from '../../types';
 import { formatDateBR, prazoNcStatus } from '../../utils/engineering';
 import EvidenciasSection from './Evidencias';
 import HistoricoSection from './Historico';
 import PlanoAcaoSection from './PlanoAcao';
+
+const TIPOS_DOC_CONTRATUAIS: TipoDocumento[] = [
+  'CONTRATO',
+  'TERMO_REFERENCIA',
+  'ORDEM_SERVICO',
+  'ADITIVO',
+  'APOSTILAMENTO',
+];
+
+function extrairTrechosPorTermos(texto: string, termos: string[]): string[] {
+  if (!texto.trim()) return [];
+  const partes = texto
+    .split(/(?:\r?\n)+|(?<=[.!?])\s+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 12);
+
+  const encontrados = partes.filter((parte) => {
+    const baixa = parte.toLowerCase();
+    return termos.some((termo) => baixa.includes(termo));
+  });
+
+  return Array.from(new Set(encontrados)).slice(0, 3);
+}
+
+function montarTextoNotificacaoCompleta(
+  nc: NaoConformidade,
+  contrato: Contrato,
+  documentosContrato: Documento[]
+): string {
+  const docsRelevantes = documentosContrato.filter((d) =>
+    TIPOS_DOC_CONTRATUAIS.includes(d.tipo)
+  );
+
+  const palavrasChave = `${nc.titulo} ${nc.descricao}`
+    .toLowerCase()
+    .split(/[^a-zà-ú0-9]+/i)
+    .filter((p) => p.length >= 4);
+
+  const termosPrazo = ['prazo', 'dias', 'horas', 'imediato', 'imediatamente', 'úteis', 'corridos'];
+  const termosConsequencia = [
+    'multa',
+    'sanção',
+    'sanções',
+    'penalidade',
+    'penalidades',
+    'rescisão',
+    'suspensão',
+    'glosa',
+    'advertência',
+    'retenção',
+    'impedimento',
+  ];
+
+  const linhasClausulas: string[] = [];
+  const linhasPrazoExtra: string[] = [];
+  const linhasConsequenciaExtra: string[] = [];
+
+  for (const doc of docsRelevantes) {
+    const listaClausulas = doc.clausulas ?? [];
+    const textoBase = [doc.textoExtraido ?? '', ...listaClausulas].join('\n');
+
+    const casadas = listaClausulas.filter((cl) => {
+      const baixa = cl.toLowerCase();
+      return palavrasChave.some((palavra) => baixa.includes(palavra));
+    });
+
+    const selecionadas = casadas.length > 0 ? casadas.slice(0, 3) : listaClausulas.slice(0, 3);
+
+    if (selecionadas.length > 0) {
+      linhasClausulas.push(`• [${doc.tipo} — ${doc.nome}]: ${selecionadas.join(' ; ')}`);
+    } else {
+      linhasClausulas.push(
+        `• [${doc.tipo} — ${doc.nome}]: Cláusulas aplicáveis a obrigações da contratada, prazos e sanções constantes no documento anexado.`
+      );
+    }
+
+    for (const p of extrairTrechosPorTermos(textoBase, termosPrazo)) {
+      linhasPrazoExtra.push(`• [${doc.tipo} — ${doc.nome}]: ${p}`);
+    }
+
+    for (const c of extrairTrechosPorTermos(textoBase, termosConsequencia)) {
+      linhasConsequenciaExtra.push(`• [${doc.tipo} — ${doc.nome}]: ${c}`);
+    }
+  }
+
+  const blocoClausulas =
+    linhasClausulas.length > 0
+      ? linhasClausulas.join('\n')
+      : '• Cláusulas do Contrato e do Termo de Referência referentes às obrigações da contratada e à conformidade da execução.';
+
+  const blocoPrazo = [
+    `Prazo limite fixado nesta notificação: ${formatDateBR(nc.dataLimite)} (providências corretivas imediatas e apresentação de evidências/manifestação formal).`,
+    ...Array.from(new Set(linhasPrazoExtra)).slice(0, 3),
+  ].join('\n');
+
+  const blocoConsequencias = [
+    'O descumprimento no prazo estipulado, a inexecução parcial/total ou a reincidência sujeitará a contratada às sanções previstas no Contrato, no Termo de Referência e na legislação aplicável, incluindo advertência, multa contratual, glosa de serviços irregulares ou não executados, retenção/bloqueio de medição ou pagamento e demais penalidades cabíveis.',
+    ...Array.from(new Set(linhasConsequenciaExtra)).slice(0, 3),
+  ].join('\n');
+
+  return [
+    `NOTIFICAÇÃO DE NÃO CONFORMIDADE · ${nc.codigo} — ${nc.titulo}`,
+    `Contrato nº ${contrato.numero} | Contratada: ${contrato.contratada} (CNPJ ${contrato.cnpj})`,
+    `Origem: ${nc.origem} | Gravidade: ${nc.gravidade}${nc.reincidente ? ' | REINCIDENTE' : ''}`,
+    '',
+    '1. FATO CONSTATADO:',
+    nc.descricao,
+    '',
+    '2. CLÁUSULAS DO CONTRATO E DO TERMO DE REFERÊNCIA CITADAS:',
+    blocoClausulas,
+    '',
+    '3. PRAZO PARA CORREÇÃO E MANIFESTAÇÃO:',
+    blocoPrazo,
+    '',
+    '4. CONSEQUÊNCIAS E SANÇÕES CABÍVEIS:',
+    blocoConsequencias,
+  ].join('\n');
+}
 
 export default function NcDetalhe() {
   const { id } = useParams<{ id: string }>();
@@ -53,6 +179,8 @@ export default function NcDetalhe() {
     );
   }
 
+  const docsContrato = db.documentos.filter((d) => d.contratoId === contrato.id);
+  const textoNotificacaoAutomatico = montarTextoNotificacaoCompleta(nc, contrato, docsContrato);
   const prazo = prazoNcStatus(nc);
 
   const openEditModal = () => {
@@ -75,12 +203,22 @@ export default function NcDetalhe() {
       gravidade: editGravidade,
       dataLimite: editDataLimite,
       reincidente: editReincidente,
+      textoNotificacao: textoNotificacaoAutomatico,
     });
     setEditOpen(false);
   };
 
   const avancar = async (status: StatusNC, msg: string) => {
     await updateNcStatus(nc.id, status, msg);
+  };
+
+  const copiarTextoNotificacao = async () => {
+    try {
+      await navigator.clipboard.writeText(textoNotificacaoAutomatico);
+      pushToast('success', 'Texto completo da notificação copiado.');
+    } catch {
+      pushToast('info', 'Selecione o texto da notificação para copiar.');
+    }
   };
 
   return (
@@ -143,7 +281,15 @@ export default function NcDetalhe() {
             onClick={async () => {
               setGerandoPdf(true);
               try {
-                await gerarPdfNotificacaoNC({ nc, contrato, config: db.configuracoes });
+                const ncComTexto: NaoConformidade = {
+                  ...nc,
+                  textoNotificacao: textoNotificacaoAutomatico,
+                };
+                await gerarPdfNotificacaoNC({
+                  nc: ncComTexto,
+                  contrato,
+                  config: db.configuracoes,
+                });
                 pushToast('success', 'Notificação exportada em PDF e salva no dispositivo.');
               } finally {
                 setGerandoPdf(false);
@@ -236,28 +382,26 @@ export default function NcDetalhe() {
       {tab === 'NOTIFICACAO' && (
         <div className="space-y-6">
           <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
-            <div className="border-b border-slate-200 pb-3">
-              <div className="text-xs font-mono font-semibold text-[#004A8F]">
-                NOTIFICAÇÃO DE NÃO CONFORMIDADE · {nc.codigo}
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <div className="text-xs font-mono font-semibold text-[#004A8F]">
+                  NOTIFICAÇÃO DE NÃO CONFORMIDADE · {nc.codigo}
+                </div>
+                <h2 className="text-lg font-bold text-slate-900 mt-1">{nc.titulo}</h2>
               </div>
-              <h2 className="text-lg font-bold text-slate-900 mt-1">{nc.titulo}</h2>
+              <button
+                type="button"
+                onClick={() => void copiarTextoNotificacao()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 shrink-0"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copiar Texto</span>
+              </button>
             </div>
 
-            <p className="text-sm text-slate-700 leading-relaxed">
-              À <strong>{contrato.contratada}</strong> (CNPJ {contrato.cnpj}), referente ao{' '}
-              <strong>Contrato nº {contrato.numero}</strong>:
-            </p>
-
-            <p className="text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-md p-4 leading-relaxed">
-              Foi constatada durante fiscalização em campo a seguinte não conformidade:{' '}
-              <strong>{nc.descricao}</strong>
-            </p>
-
-            <p className="text-sm text-slate-700 leading-relaxed">
-              Solicitamos providências corretivas imediatas e apresentação das evidências comprobatórias
-              até o prazo estabelecido em <strong>{formatDateBR(nc.dataLimite)}</strong>, sob pena de
-              bloqueio de medição/pagamento e aplicação das sanções contratuais cabíveis.
-            </p>
+            <pre className="whitespace-pre-wrap font-sans text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-md p-4 leading-relaxed">
+              {textoNotificacaoAutomatico}
+            </pre>
 
             <div className="pt-4 border-t border-slate-200 text-xs text-slate-600">
               <div className="font-semibold text-slate-900">{contrato.fiscal}</div>
