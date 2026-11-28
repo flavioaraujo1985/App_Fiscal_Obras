@@ -243,6 +243,68 @@ function addHeader(
   return 42 + splitSub.length * 4.5;
 }
 
+function calcularAlturaTextoJustificado(
+  doc: jsPDF,
+  texto: string,
+  maxWidth: number,
+  lineHeight: number
+): number {
+  let totalAltura = 0;
+  const paragrafos = texto.split('\n');
+
+  for (const paragrafo of paragrafos) {
+    const limpo = paragrafo.trim();
+    if (!limpo) {
+      totalAltura += lineHeight * 0.75;
+      continue;
+    }
+    const linhas = doc.splitTextToSize(limpo, maxWidth) as string[];
+    totalAltura += linhas.length * lineHeight;
+  }
+
+  return totalAltura;
+}
+
+function desenharTextoJustificado(
+  doc: jsPDF,
+  texto: string,
+  x: number,
+  startY: number,
+  maxWidth: number,
+  lineHeight: number
+): number {
+  let cursorY = startY;
+  const paragrafos = texto.split('\n');
+
+  for (const paragrafo of paragrafos) {
+    const limpo = paragrafo.trim();
+    if (!limpo) {
+      cursorY += lineHeight * 0.75;
+      continue;
+    }
+
+    const linhas = doc.splitTextToSize(limpo, maxWidth) as string[];
+    for (let i = 0; i < linhas.length; i += 1) {
+      const linha = linhas[i].trim();
+      const ehUltimaLinha = i === linhas.length - 1;
+      const palavras = linha.split(/\s+/).filter(Boolean);
+
+      if (ehUltimaLinha || palavras.length < 4) {
+        doc.text(linha, x, cursorY, { align: 'left' });
+      } else {
+        const linhaJustificada = linha.endsWith(' ') ? linha : `${linha} `;
+        doc.text(linhaJustificada, x, cursorY, {
+          align: 'justify',
+          maxWidth,
+        });
+      }
+      cursorY += lineHeight;
+    }
+  }
+
+  return cursorY;
+}
+
 interface SignerField {
   nome: string;
   cargo: string;
@@ -638,23 +700,8 @@ export async function gerarPdfNotificacaoNC(params: {
 
   const maxTextWidth = 176;
   const lineHeight = 4.2;
-  const paragrafos = textoNotificacao.split('\n');
-  const blocosJustificados: Array<{ linhas: string[]; altura: number }> = [];
-  let totalLinhas = 0;
-
-  for (const p of paragrafos) {
-    if (!p.trim()) {
-      blocosJustificados.push({ linhas: [''], altura: lineHeight * 0.8 });
-      totalLinhas += 0.8;
-    } else {
-      const wrapped: string[] = doc.splitTextToSize(p, maxTextWidth);
-      const alturaBloco = wrapped.length * lineHeight;
-      blocosJustificados.push({ linhas: wrapped, altura: alturaBloco });
-      totalLinhas += wrapped.length;
-    }
-  }
-
-  const notifBoxH = Math.max(24, totalLinhas * lineHeight + 12);
+  const alturaTexto = calcularAlturaTextoJustificado(doc, textoNotificacao, maxTextWidth, lineHeight);
+  const notifBoxH = Math.max(24, alturaTexto + 12);
 
   if (y + notifBoxH > 272) {
     doc.addPage();
@@ -675,27 +722,7 @@ export async function gerarPdfNotificacaoNC(params: {
   doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
 
-  let cursorY = y + 6.5;
-  for (const bloco of blocosJustificados) {
-    if (bloco.linhas.length === 1 && bloco.linhas[0] === '') {
-      cursorY += bloco.altura;
-      continue;
-    }
-
-    for (let i = 0; i < bloco.linhas.length; i += 1) {
-      const linhaAtual = bloco.linhas[i];
-      const ehUltimaLinhaDoParagrafo = i === bloco.linhas.length - 1;
-      const linhaCurta = linhaAtual.trim().split(/\s+/).length < 4;
-
-      if (ehUltimaLinhaDoParagrafo || linhaCurta) {
-        doc.text(linhaAtual, 17, cursorY, { align: 'left' });
-      } else {
-        doc.text(linhaAtual, 17, cursorY, { align: 'justify', maxWidth: maxTextWidth });
-      }
-      cursorY += lineHeight;
-    }
-  }
-
+  desenharTextoJustificado(doc, textoNotificacao, 17, y + 6.5, maxTextWidth, lineHeight);
   y += notifBoxH + 8;
 
   if (nc.planoAcao) {
