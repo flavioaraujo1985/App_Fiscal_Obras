@@ -735,136 +735,271 @@ async function saveAndDownloadPdf(doc: jsPDF, fileName: string): Promise<void> {
   doc.save(fileName);
 }
 
-export async function gerarPdfFichaContrato(params: {
+export async function gerarPdfBoletimMedicao(params: {
+  medicao: Medicao;
   contrato: Contrato;
-  aditivos: Aditivo[];
-  garantias: Garantia[];
-  medicoes: Medicao[];
-  ncs: NaoConformidade[];
   config: ConfiguracoesSistema;
-  prazoExecucaoDias?: number;
-  paralisacoes?: RegistroParalisacao[];
+  acumuladoPercent: number;
 }): Promise<void> {
-  const { contrato, aditivos, garantias, medicoes, ncs, config } = params;
+  const { medicao, contrato, config, acumuladoPercent } = params;
   const doc = new jsPDF();
-  const saldo = calcularSaldoContrato(contrato, aditivos, medicoes);
-
-  const prazoDias =
-    params.prazoExecucaoDias ??
-    (contrato as unknown as { prazoExecucaoDias?: number }).prazoExecucaoDias;
-  const eventosParalisacao = ordenarParalisacoesPdf(
-    params.paralisacoes ?? obterParalisacoesContratoLocal(contrato.id)
-  );
-  const resumoParalisacoes = calcularResumoParalisacoes(eventosParalisacao);
-  const diasParalisados = resumoParalisacoes.diasParalisados;
-  const dataTerminoProjetada =
-    diasParalisados > 0
-      ? adicionarDiasIso(contrato.dataFim, diasParalisados)
-      : contrato.dataFim;
-  const statusTerminoProjetado =
-    diasParalisados > 0
-      ? `${formatDateBR(dataTerminoProjetada)} (${diasParalisados} dia(s) paralisado(s)${resumoParalisacoes.emParalisacaoAtualmente ? ' · em paralisação aberta' : ''})`
-      : `Sem acréscimo (0 dia(s) paralisado(s))`;
+  const numStr = medicao.numero.toString().padStart(2, '0');
 
   let y = addHeader(
     doc,
     config,
-    `FICHA DO CONTRATO Nº ${contrato.numero}`,
-    `${formatarLinhaContratadaPdf(contrato.contratada, contrato.cnpj)} · Processo ${contrato.processo} · ${contrato.municipio}`
+    `BOLETIM DE MEDIÇÃO Nº ${numStr} — Competência ${medicao.competencia}`,
+    `Contrato ${contrato.numero} · ${formatarLinhaContratadaPdf(contrato.contratada, contrato.cnpj)}`
   );
 
-  const fichaRows: string[][] = [
+  const resumoRows: string[][] = [
     ['Objeto', contrato.objeto],
     [
-      'Vigência / Status',
-      `${formatDateBR(contrato.dataInicio)} a ${formatDateBR(contrato.dataFim)} · ${contrato.status}`,
+      'Período / Status',
+      `${formatDateBR(medicao.dataInicio)} a ${formatDateBR(medicao.dataFim)} · Status: ${medicao.status}`,
     ],
-    ['Dias Paralisados Acumulados', `${diasParalisados} dia(s)`],
-    ['Término Projetado', statusTerminoProjetado],
+    [
+      'Valor Medido / % Contrato',
+      `${formatCurrencyBR(medicao.valor)} (${medicao.percentual.toFixed(2)}%) · Acumulado: ${acumuladoPercent.toFixed(1)}%`,
+    ],
+    ['Fiscal / Gestor', `${contrato.fiscal} (${config.creaFiscal}) · Gestor: ${contrato.gestor}`],
   ];
 
-  if (prazoDias && prazoDias > 0) {
-    fichaRows.push(['Prazo de Execução', `${prazoDias} dias`]);
+  if (medicao.notaFiscal?.numero) {
+    const nf = medicao.notaFiscal;
+    resumoRows.push([
+      'Nota Fiscal da Contratada',
+      `${nf.numero}${nf.serie ? ` (Série ${nf.serie})` : ''} · Emissão ${formatDateBR(nf.dataEmissao)} · Valor ${formatCurrencyBR(nf.valor)}${nf.chaveAcesso ? ` · Chave: ${nf.chaveAcesso}` : ''}`,
+    ]);
   }
 
-  fichaRows.push(
-    ['Fiscal / Gestor', `${contrato.fiscal} · ${contrato.gestor}`],
+  autoTable(doc, {
+    startY: y + 2,
+    theme: 'grid',
+    styles: { fontSize: 8.5, cellPadding: 2.5 },
+    headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42] },
+    body: resumoRows,
+  });
+
+  y = getLastTableY(doc, y + 30) + 6;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Planilha de Itens Medidos', 14, y);
+
+  autoTable(doc, {
+    startY: y + 3,
+    theme: 'striped',
+    styles: { fontSize: 8, cellPadding: 2.2 },
+    headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
+    head: [['Código', 'Descrição', 'Unid', 'Saldo Ant.', 'Qtd Medida', 'Saldo Atual', 'Unitário', 'Valor Medido']],
+    body:
+      medicao.itensMedidos.length > 0
+        ? medicao.itensMedidos.map((i) => [
+            i.codigo,
+            i.descricao,
+            i.unidade,
+            formatNumberBR(i.saldoAnterior),
+            formatNumberBR(i.quantidadeMedida),
+            formatNumberBR(i.saldoAtual),
+            formatCurrencyBR(i.precoUnitario),
+            formatCurrencyBR(i.valorMedido),
+          ])
+        : [['—', 'Nenhum item lançado nesta medição', '—', '—', '—', '—', '—', 'R$ 0,00']],
+    foot: [['', '', '', '', '', '', 'TOTAL', formatCurrencyBR(medicao.valor)]],
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+  });
+
+  y = getLastTableY(doc, y + 30) + 8;
+
+  if (medicao.memoriasCalculo.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.text('Memória de Cálculo', 14, y);
+
+    autoTable(doc, {
+      startY: y + 3,
+      theme: 'grid',
+      styles: { fontSize: 8, cellPadding: 2.2 },
+      headStyles: { fillColor: [0, 137, 123], textColor: [255, 255, 255] },
+      head: [['Serviço', 'Local', 'Fórmula', 'Resultado']],
+      body: medicao.memoriasCalculo.map((mc) => [
+        mc.descricao,
+        mc.local,
+        mc.formula,
+        `${formatNumberBR(mc.valor)} ${mc.unidade}`,
+      ]),
+    });
+    y = getLastTableY(doc, y + 24) + 8;
+  }
+
+  if (medicao.parecerFiscal) {
+    if (y > 240) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Parecer Técnico do Fiscal', 14, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    const lines = doc.splitTextToSize(medicao.parecerFiscal.texto, 182);
+    doc.text(lines, 14, y + 6);
+    y += 10 + lines.length * 4.5;
+    doc.setFontSize(8.5);
+    doc.text(
+      `Conclusão: ${medicao.parecerFiscal.conclusao} · Emitido por ${medicao.parecerFiscal.fiscal} em ${formatDateBR(medicao.parecerFiscal.data)}`,
+      14,
+      y
+    );
+    y += 4;
+  }
+
+  if (medicao.fotos.length > 0) {
+    y = await drawFotosBlock(
+      doc,
+      y,
+      medicao.fotos.map((f) => ({
+        id: f.id,
+        url: f.url,
+        categoria: f.categoria,
+        descricao: f.observacao,
+        dataHora: f.dataHora,
+        latitude: f.latitude,
+        longitude: f.longitude,
+        origem: `Medição nº ${numStr}`,
+        contratoNumero: contrato.numero,
+      })),
+      'ANEXO FOTOGRÁFICO DA MEDIÇÃO'
+    );
+  }
+
+  drawCamposAssinaturaFisica(
+    doc,
+    y,
+    medicao.assinaturas ?? [],
     [
-      'Valor Inicial / Aditivos',
-      `${formatCurrencyBR(saldo.valorInicial)} / ${formatCurrencyBR(saldo.totalAditivosValor)}`,
-    ],
-    [
-      'Valor Atual / Executado / Saldo',
-      `${formatCurrencyBR(saldo.valorAtual)} / ${formatCurrencyBR(saldo.executado)} (${saldo.percentual.toFixed(1)}%) / ${formatCurrencyBR(saldo.saldo)}`,
+      { nome: contrato.fiscal, cargo: 'Fiscal do Contrato', registro: config.creaFiscal },
+      { nome: contrato.gestor, cargo: 'Gestor do Contrato' },
+      { nome: contrato.contratada, cargo: 'Contratada', registro: contrato.cnpj },
     ]
+  );
+
+  await saveAndDownloadPdf(doc, `boletim-medicao-${numStr}-${contrato.numero}.pdf`);
+}
+
+export async function gerarPdfRdo(params: {
+  diario: DiarioObra;
+  contrato: Contrato;
+  config: ConfiguracoesSistema;
+}): Promise<void> {
+  const { diario, contrato, config } = params;
+  const doc = new jsPDF();
+
+  let y = addHeader(
+    doc,
+    config,
+    `RELATÓRIO DIÁRIO DE OBRA (RDO) — ${formatDateBR(diario.data)}`,
+    `Contrato ${contrato.numero} · ${contrato.contratada} · Status: ${diario.status}`
   );
 
   autoTable(doc, {
     startY: y + 2,
     theme: 'grid',
     styles: { fontSize: 8.5, cellPadding: 2.5 },
-    body: fichaRows,
+    body: [
+      [
+        'Condições Climáticas',
+        `${diario.clima.temperatura}°C · Umidade ${diario.clima.umidade}% · Vento ${diario.clima.velocidadeVento} km/h · ${diario.clima.chuva ? 'Com chuva' : 'Sem chuva'}`,
+      ],
+      ['Observação Climática', diario.clima.observacao],
+      ['Relato Geral', diario.observacoes],
+    ],
   });
 
-  y = getLastTableY(doc, y + 36) + 8;
+  y = getLastTableY(doc, y + 25) + 7;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.setTextColor(15, 23, 42);
-  doc.text(
-    `Resumo: ${medicoes.length} Medição(ões) · ${aditivos.length} Aditivo(s) · ${garantias.length} Garantia(s) · ${ncs.length} NC(s) · ${eventosParalisacao.length} Paralisação(ões)/Reinício(s) · ${diasParalisados}d paralisados`,
-    14,
-    y
-  );
+  doc.setFontSize(10.5);
+  doc.text('Efetivo e Equipamentos', 14, y);
 
-  if (eventosParalisacao.length > 0) {
-    autoTable(doc, {
-      startY: y + 4,
-      theme: 'striped',
-      styles: { fontSize: 8 },
-      headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
-      head: [['Tipo', 'Data', 'Motivo / Justificativa', 'Comprovante']],
-      body: eventosParalisacao.map((ev) => [
-        ev.tipo === 'PARALISACAO' ? 'PARALISAÇÃO' : 'REINÍCIO',
-        ev.data ? formatDateBR(ev.data) : '—',
-        ev.motivo || '—',
-        ev.anexo?.nome ?? 'Sem anexo',
+  autoTable(doc, {
+    startY: y + 3,
+    theme: 'striped',
+    styles: { fontSize: 8.5 },
+    headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
+    head: [['Categoria / Equipamento', 'Tipo', 'Quantidade / Situação']],
+    body: [
+      ...diario.efetivo.map((e) => [e.categoria, 'Mão de Obra', `${e.quantidade} trabalhador(es)`]),
+      ...diario.equipamentos.map((eq) => [
+        eq.descricao,
+        'Equipamento',
+        `${eq.quantidade} un · ${eq.operacional ? 'Operacional' : 'Em Manutenção'}`,
       ]),
-    });
-    y = getLastTableY(doc, y + 26);
+    ],
+  });
+
+  y = getLastTableY(doc, y + 25) + 7;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('Atividades Executadas e Ocorrências', 14, y);
+
+  autoTable(doc, {
+    startY: y + 3,
+    theme: 'grid',
+    styles: { fontSize: 8.5 },
+    headStyles: { fillColor: [0, 137, 123], textColor: [255, 255, 255] },
+    head: [['Registro', 'Local / Tipo', 'Avanço / Criticidade']],
+    body: [
+      ...diario.atividades.map((a) => [a.descricao, a.local, `${a.percentual}% concluído`]),
+      ...diario.ocorrencias.map((o) => [o.descricao, `Ocorrência (${o.tipo})`, o.criticidade]),
+    ],
+  });
+
+  y = getLastTableY(doc, y + 25);
+
+  if (diario.fotos.length > 0) {
+    y = await drawFotosBlock(
+      doc,
+      y,
+      diario.fotos.map((f) => ({
+        id: f.id,
+        url: f.url,
+        categoria: f.categoria,
+        descricao: f.descricao,
+        dataHora: f.dataHora,
+        latitude: f.latitude,
+        longitude: f.longitude,
+        origem: `RDO ${formatDateBR(diario.data)}`,
+        contratoNumero: contrato.numero,
+      })),
+      'ANEXO FOTOGRÁFICO DO RDO'
+    );
   }
 
-  if (medicoes.length > 0) {
-    autoTable(doc, {
-      startY: y + 5,
-      theme: 'striped',
-      styles: { fontSize: 8 },
-      headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
-      head: [['Medição', 'Competência', 'Nota Fiscal', 'Valor', '%', 'Status']],
-      body: medicoes.map((m) => [
-        `Nº ${m.numero}`,
-        m.competencia,
-        m.notaFiscal?.numero ?? '—',
-        formatCurrencyBR(m.valor),
-        `${m.percentual.toFixed(2)}%`,
-        m.status,
-      ]),
-    });
-    y = getLastTableY(doc, y + 30);
-  }
+  const assinaturasRdo: AssinaturaEletronica[] = diario.assinaturas.map((a) => ({
+    id: a.id,
+    nome: a.nome,
+    cargo: a.cargo,
+    registro: a.registro,
+    dataHora: a.dataHora,
+    hash: a.hash ?? '',
+  }));
 
   drawCamposAssinaturaFisica(
     doc,
     y,
-    contrato.assinaturas ?? [],
+    assinaturasRdo,
     [
       { nome: contrato.fiscal, cargo: 'Fiscal do Contrato', registro: config.creaFiscal },
-      { nome: contrato.gestor, cargo: 'Gestor do Contrato' },
-      { nome: contrato.contratada, cargo: 'Empresa Contratada', registro: contrato.cnpj },
+      { nome: contrato.contratada, cargo: 'Engenheiro Residente / Contratada' },
     ]
   );
 
-  await saveAndDownloadPdf(doc, `ficha-contrato-${contrato.numero}.pdf`);
+  await saveAndDownloadPdf(doc, `rdo-${diario.data}-${contrato.numero}.pdf`);
 }
+
 export async function gerarPdfNotificacaoNC(params: {
   nc: NaoConformidade;
   contrato: Contrato;
@@ -1178,6 +1313,16 @@ export async function gerarPdfFichaContrato(params: {
   const eventosParalisacao = ordenarParalisacoesPdf(
     params.paralisacoes ?? obterParalisacoesContratoLocal(contrato.id)
   );
+  const resumoParalisacoes = calcularResumoParalisacoes(eventosParalisacao);
+  const diasParalisados = resumoParalisacoes.diasParalisados;
+  const dataTerminoProjetada =
+    diasParalisados > 0
+      ? adicionarDiasIso(contrato.dataFim, diasParalisados)
+      : contrato.dataFim;
+  const statusTerminoProjetado =
+    diasParalisados > 0
+      ? `${formatDateBR(dataTerminoProjetada)} (${diasParalisados} dia(s) paralisado(s)${resumoParalisacoes.emParalisacaoAtualmente ? ' · em paralisação aberta' : ''})`
+      : `Sem acréscimo (0 dia(s) paralisado(s))`;
 
   let y = addHeader(
     doc,
@@ -1192,6 +1337,8 @@ export async function gerarPdfFichaContrato(params: {
       'Vigência / Status',
       `${formatDateBR(contrato.dataInicio)} a ${formatDateBR(contrato.dataFim)} · ${contrato.status}`,
     ],
+    ['Dias Paralisados Acumulados', `${diasParalisados} dia(s)`],
+    ['Término Projetado', statusTerminoProjetado],
   ];
 
   if (prazoDias && prazoDias > 0) {
@@ -1222,7 +1369,7 @@ export async function gerarPdfFichaContrato(params: {
   doc.setFontSize(10);
   doc.setTextColor(15, 23, 42);
   doc.text(
-    `Resumo: ${medicoes.length} Medição(ões) · ${aditivos.length} Aditivo(s) · ${garantias.length} Garantia(s) · ${ncs.length} NC(s) · ${eventosParalisacao.length} Paralisação(ões)/Reinício(s)`,
+    `Resumo: ${medicoes.length} Medição(ões) · ${aditivos.length} Aditivo(s) · ${garantias.length} Garantia(s) · ${ncs.length} NC(s) · ${eventosParalisacao.length} Paralisação(ões)/Reinício(s) · ${diasParalisados}d paralisados`,
     14,
     y
   );
