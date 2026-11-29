@@ -260,7 +260,11 @@ export default function AvaliacoesDesempenhoPage() {
             </button>
           </div>
 
-          <AvaliacaoDesempenhoTab medicao={medicaoEmEdicao} contrato={contratoEmEdicao} />
+          <AvaliacaoDesempenhoTab
+            medicao={medicaoEmEdicao}
+            contrato={contratoEmEdicao}
+            avaliadorSelecionado={avaliadorSelecionado}
+          />
         </div>
       )}
 
