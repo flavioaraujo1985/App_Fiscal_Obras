@@ -1,5 +1,5 @@
-import { ArrowLeft, ClipboardCheck, Edit3, FileDown, HardHat, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ArrowLeft, ClipboardCheck, Edit3, FileDown, HardHat, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import SeletorUsuariosVinculados, {
@@ -28,6 +28,7 @@ export default function AvaliacoesDesempenhoPage() {
   const [avaliadorSelecionadoId, setAvaliadorSelecionadoId] = useState('');
   const [avaliadorSelecionado, setAvaliadorSelecionado] =
     useState<OpcaoUsuarioContrato | null>(null);
+  const [medicaoParaNovaAvaliacaoId, setMedicaoParaNovaAvaliacaoId] = useState('');
 
   const contratosFiltrados = useMemo(
     () =>
@@ -48,6 +49,18 @@ export default function AvaliacoesDesempenhoPage() {
       .filter((m) => ctrIds.has(m.contratoId))
       .sort((a, b) => b.competencia.localeCompare(a.competencia) || b.numero - a.numero);
   }, [db.medicoes, contratosFiltrados]);
+
+  useEffect(() => {
+    if (medicoesOrdenadas.length === 0) {
+      setMedicaoParaNovaAvaliacaoId('');
+      return;
+    }
+    const semAvaliacao = medicoesOrdenadas.find((m) => !m.avaliacaoDesempenho);
+    const escolhida = semAvaliacao ?? medicoesOrdenadas[0];
+    setMedicaoParaNovaAvaliacaoId((prev) =>
+      prev && medicoesOrdenadas.some((m) => m.id === prev) ? prev : escolhida.id
+    );
+  }, [medicoesOrdenadas]);
 
   const avaliacoesComContexto = useMemo(() => {
     return medicoesOrdenadas
@@ -88,6 +101,16 @@ export default function AvaliacoesDesempenhoPage() {
     if (!medicaoEmEdicao) return null;
     return db.contratos.find((c) => c.id === medicaoEmEdicao.contratoId) ?? null;
   }, [medicaoEmEdicao, db.contratos]);
+
+  const handleIniciarNovaAvaliacao = () => {
+    if (medicoesOrdenadas.length === 0) {
+      pushToast('warning', 'Cadastre uma medição antes de incluir uma avaliação de desempenho.');
+      navigate('/medicoes');
+      return;
+    }
+    const alvoId = medicaoParaNovaAvaliacaoId || medicoesOrdenadas[0].id;
+    setMedicaoEditandoId(alvoId);
+  };
 
   const handleGerarPdf = async (medicao: Medicao, contrato: Contrato) => {
     const avaliacaoBase =
@@ -139,6 +162,32 @@ export default function AvaliacoesDesempenhoPage() {
             Acompanhamento de NMA, MAA, fator redutor/bonificador e emissão de relatórios de
             desempenho.
           </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {medicoesOrdenadas.length > 0 && (
+            <select
+              value={medicaoParaNovaAvaliacaoId}
+              onChange={(e) => setMedicaoParaNovaAvaliacaoId(e.target.value)}
+              aria-label="Selecionar medição para avaliar"
+              className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-800"
+            >
+              {medicoesOrdenadas.map((m) => (
+                <option key={m.id} value={m.id}>
+                  BM nº {m.numero.toString().padStart(2, '0')} · {m.competencia}
+                  {m.avaliacaoDesempenho ? ' (Avaliada)' : ' (Pendente)'}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={handleIniciarNovaAvaliacao}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nova Avaliação</span>
+          </button>
         </div>
       </div>
 
@@ -226,14 +275,23 @@ export default function AvaliacoesDesempenhoPage() {
         </div>
 
         {avaliacoesComContexto.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
+          <div className="p-10 text-center space-y-3">
             <HardHat className="w-8 h-8 text-slate-300 mx-auto" />
             <p className="text-sm font-medium text-slate-700">
               Nenhuma avaliação de desempenho lançada ainda.
             </p>
             <p className="text-xs text-slate-500">
-              Abra uma medição para preencher ou calcular a avaliação de desempenho.
+              Clique em <strong>Nova Avaliação</strong> para preencher ou calcular a avaliação da
+              medição selecionada.
             </p>
+            <button
+              type="button"
+              onClick={handleIniciarNovaAvaliacao}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Incluir Avaliação Agora</span>
+            </button>
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
