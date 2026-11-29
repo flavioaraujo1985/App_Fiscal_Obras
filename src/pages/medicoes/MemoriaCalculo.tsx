@@ -1,14 +1,76 @@
 import { Calculator, Check, Edit3, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
+import AssinaturasPanel from '../../components/AssinaturasPanel';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useFiscalStore } from '../../store/useFiscalStore';
-import type { Medicao, MemoriaCalculo as MemoriaCalculoType } from '../../types';
+import type {
+  AssinaturaEletronica,
+  Medicao,
+  MemoriaCalculo as MemoriaCalculoType,
+} from '../../types';
 import { formatNumberBR, formulas } from '../../utils/engineering';
 
 type TipoFormula = 'AREA' | 'VOLUME' | 'COMPRIMENTO';
 
+interface PerfilUsuarioStorage {
+  id: string;
+  nomeCompleto?: string;
+  cargo?: string;
+  registroProfissional?: string;
+  matricula?: string;
+  portaria?: string;
+  ativo?: boolean;
+}
+
+interface VinculoContratoStorage {
+  id: string;
+  contratoId?: string;
+  contrato_id?: string;
+  usuarioId?: string;
+  usuario_id?: string;
+  papelContrato?: string;
+  papel_contrato?: string;
+  portariaDesignacao?: string;
+  portaria?: string;
+  ativo?: boolean;
+}
+
+function lerArrayStorage<T>(chave: string): T[] {
+  try {
+    const raw = localStorage.getItem(chave);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
+  switch (papel) {
+    case 'FISCAL_TITULAR':
+      return 'Fiscal Titular do Contrato';
+    case 'FISCAL_SUBSTITUTO':
+      return 'Fiscal Substituto do Contrato';
+    case 'GESTOR_CONTRATO':
+      return 'Gestor do Contrato';
+    case 'VISUALIZADOR':
+      return 'Visualizador';
+    default:
+      return cargoFallback || 'Fiscal do Contrato';
+  }
+}
+
 export default function MemoriaCalculo({ medicao }: { medicao: Medicao }) {
-  const { updateMedicao, pushToast } = useFiscalStore();
+  const {
+    db,
+    updateMedicao,
+    addAssinaturaEntidade,
+    removeAssinaturaEntidade,
+    pushToast,
+  } = useFiscalStore();
+  const contrato = db.contratos.find((c) => c.id === medicao.contratoId);
+
   const [descricao, setDescricao] = useState('');
   const [local, setLocal] = useState('');
   const [tipoFormula, setTipoFormula] = useState<TipoFormula>('AREA');
@@ -100,6 +162,63 @@ export default function MemoriaCalculo({ medicao }: { medicao: Medicao }) {
       memoriasCalculo: medicao.memoriasCalculo.filter((m) => m.id !== id),
     });
     pushToast('info', 'Memória de cálculo removida.');
+  };
+
+  const handlePuxarAssinaturasVinculadas = async () => {
+    const vinculos = lerArrayStorage<VinculoContratoStorage>('fiscalobra_contrato_usuarios_v1');
+    const perfis = lerArrayStorage<PerfilUsuarioStorage>('fiscalobra_perfis_usuario_v1');
+
+    const vinculosDoContrato = vinculos.filter((v) => {
+      const vContratoId = v.contratoId ?? v.contrato_id;
+      return vContratoId === medicao.contratoId && v.ativo !== false;
+    });
+
+    const candidatos: AssinaturaEletronica[] = vinculosDoContrato.map((v, idx) => {
+      const vUsuarioId = v.usuarioId ?? v.usuario_id;
+      const perfil = perfis.find((p) => p.id === vUsuarioId);
+      const papel = v.papelContrato ?? v.papel_contrato;
+      const cargoBase = formatarPapelContrato(papel, perfil?.cargo);
+      const portaria = v.portariaDesignacao ?? v.portaria ?? perfil?.portaria;
+      const cargoFinal = portaria ? `${cargoBase} · Portaria ${portaria}` : cargoBase;
+      const registroFinal = perfil?.registroProfissional || perfil?.matricula || undefined;
+      const nomeFinal = perfil?.nomeCompleto?.trim() || vUsuarioId || 'Responsável Vinculado';
+
+      return {
+        id: `sig-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        nome: nomeFinal,
+        cargo: cargoFinal,
+        registro: registroFinal,
+        dataHora: new Date().toISOString(),
+      };
+    });
+
+    const atuais = medicao.assinaturas ?? [];
+    const novas = candidatos.filter((cand) => {
+      const chaveCand = `${cand.nome}|${cand.cargo}|${cand.registro ?? ''}`.toLowerCase();
+      return !atuais.some((at) => {
+        const chaveAt = `${at.nome}|${at.cargo}|${at.registro ?? ''}`.toLowerCase();
+        return chaveCand === chaveAt;
+      });
+    });
+
+    if (novas.length === 0) {
+      pushToast(
+        'info',
+        vinculosDoContrato.length === 0
+          ? `Nenhum vínculo ativo encontrado para o contrato ${medicao.contratoId}.`
+          : 'As assinaturas vinculadas deste contrato já constam na medição.'
+      );
+      return;
+    }
+
+    for (const sig of novas) {
+      await addAssinaturaEntidade('MEDICAO', medicao.id, sig);
+    }
+
+    pushToast(
+      'success',
+      `${novas.length} assinatura(s) vinculada(s) adicionada(s).`
+    );
   };
 
   return (
@@ -315,6 +434,38 @@ export default function MemoriaCalculo({ medicao }: { medicao: Medicao }) {
           })
         )}
       </div>
+
+      <AssinaturasPanel
+        titulo="Assinaturas da Memória de Cálculo"
+        documentoRef={`MEM-${medicao.id}-${contrato?.numero ?? medicao.contratoId}`}
+        assinaturas={medicao.assinaturas ?? []}
+        presets={
+          contrato
+            ? [
+                {
+                  label: 'Fiscal',
+                  nome: contrato.fiscal,
+                  cargo: 'Fiscal do Contrato',
+                  registro: db.configuracoes.creaFiscal,
+                },
+                {
+                  label: 'Gestor',
+                  nome: contrato.gestor,
+                  cargo: 'Gestor do Contrato',
+                },
+                {
+                  label: 'Contratada',
+                  nome: contrato.contratada,
+                  cargo: 'Representante da Contratada',
+                  registro: contrato.cnpj,
+                },
+              ]
+            : []
+        }
+        onAdd={(sig) => addAssinaturaEntidade('MEDICAO', medicao.id, sig)}
+        onRemove={(sigId) => removeAssinaturaEntidade('MEDICAO', medicao.id, sigId)}
+        onPullLinked={handlePuxarAssinaturasVinculadas}
+      />
 
       <ConfirmDialog
         open={Boolean(memToDelete)}
