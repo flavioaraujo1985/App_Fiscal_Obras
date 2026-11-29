@@ -8,14 +8,13 @@ import { gerarPdfBoletimMedicao } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { StatusMedicao } from '../../types';
 import { formatCurrencyBR } from '../../utils/engineering';
-import AvaliacaoDesempenhoTab from './AvaliacaoDesempenhoTab';
 import ItensMedicao from './ItensMedicao';
 import MemoriaCalculo from './MemoriaCalculo';
 import ParecerFiscal from './ParecerFiscal';
 import RelatorioFotografico from './RelatorioFotografico';
 import ResumoMedicao from './ResumoMedicao';
 
-type MedicaoTab = 'RESUMO' | 'ITENS' | 'MEMORIA' | 'FOTOS' | 'PARECER' | 'AVALIACAO';
+type MedicaoTab = 'RESUMO' | 'ITENS' | 'MEMORIA' | 'FOTOS' | 'PARECER';
 
 export default function MedicaoDetalhe() {
   const { id } = useParams<{ id: string }>();
@@ -160,12 +159,6 @@ export default function MedicaoDetalhe() {
             { key: 'MEMORIA' as const, label: `Memória de Cálculo (${medicao.memoriasCalculo.length})` },
             { key: 'FOTOS' as const, label: `Relatório Fotográfico (${medicao.fotos.length})` },
             { key: 'PARECER' as const, label: 'Parecer Fiscal' },
-            {
-              key: 'AVALIACAO' as const,
-              label: medicao.avaliacaoDesempenho
-                ? `Avaliação de Desempenho (${medicao.avaliacaoDesempenho.maa.toFixed(1)})`
-                : 'Avaliação de Desempenho',
-            },
           ].map((t) => (
             <button
               key={t.key}
@@ -194,7 +187,6 @@ export default function MedicaoDetalhe() {
       {tab === 'MEMORIA' && <MemoriaCalculo medicao={medicao} />}
       {tab === 'FOTOS' && <RelatorioFotografico medicao={medicao} contrato={contrato} />}
       {tab === 'PARECER' && <ParecerFiscal medicao={medicao} />}
-      {tab === 'AVALIACAO' && <AvaliacaoDesempenhoTab medicao={medicao} contrato={contrato} />}
 
       <ConfirmDialog
         open={confirmExcluirOpen}
