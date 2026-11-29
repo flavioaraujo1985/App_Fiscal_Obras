@@ -38,6 +38,22 @@ interface UsuarioCandidatoAvaliador {
   vinculado: boolean;
 }
 
+const CHAVES_PORTARIA = [
+  'portaria',
+  'numeroPortaria',
+  'numero_portaria',
+  'portariaNumero',
+  'portaria_numero',
+  'portariaDesignacao',
+  'portaria_designacao',
+  'atoDesignacao',
+  'ato_designacao',
+  'documentoDesignacao',
+  'documento_designacao',
+  'resolucao',
+  'ato',
+];
+
 function extrairCampoTexto(obj: unknown, chaves: string[]): string {
   if (!obj || typeof obj !== 'object') return '';
   const record = obj as Record<string, unknown>;
@@ -46,13 +62,92 @@ function extrairCampoTexto(obj: unknown, chaves: string[]): string {
     if (typeof val === 'string' && val.trim()) {
       return val.trim();
     }
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return String(val);
+    }
   }
+  return '';
+}
+
+function extrairPortariaDeOpcao(
+  opcao: OpcaoUsuarioContrato,
+  dbRecord?: Record<string, unknown>,
+  contratoId?: string
+): string {
+  const opcaoRecord = opcao as unknown as Record<string, unknown>;
+  const uRecord = opcao.usuario as unknown as Record<string, unknown>;
+  const vRecord = opcao.vinculo as unknown as Record<string, unknown> | undefined;
+
+  const direta =
+    extrairCampoTexto(vRecord, CHAVES_PORTARIA) ||
+    extrairCampoTexto(uRecord, CHAVES_PORTARIA) ||
+    extrairCampoTexto(opcaoRecord, CHAVES_PORTARIA) ||
+    extrairCampoTexto(vRecord?.designacao, CHAVES_PORTARIA) ||
+    extrairCampoTexto(uRecord?.designacao, CHAVES_PORTARIA);
+
+  if (direta) return direta;
+
+  if (!dbRecord) return '';
+
+  const colecoesPossiveis = [
+    dbRecord.portarias,
+    dbRecord.designacoes,
+    dbRecord.vinculosContrato,
+    dbRecord.vinculos,
+    dbRecord.usuariosContrato,
+    dbRecord.fiscaisContrato,
+    dbRecord.fiscais,
+  ];
+
+  const usuarioId = opcao.usuario.id;
+  const nomeUsuario = opcao.usuario.nomeCompleto.trim().toLowerCase();
+
+  for (const colecao of colecoesPossiveis) {
+    if (!Array.isArray(colecao)) continue;
+    for (const item of colecao) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const itemContratoId = extrairCampoTexto(rec, ['contratoId', 'contrato_id']);
+      if (contratoId && itemContratoId && itemContratoId !== contratoId) continue;
+
+      const itemUsuarioId = extrairCampoTexto(rec, [
+        'usuarioId',
+        'usuario_id',
+        'fiscalId',
+        'fiscal_id',
+        'idUsuario',
+        'id_usuario',
+      ]);
+      const itemNome = extrairCampoTexto(rec, [
+        'nomeCompleto',
+        'nome_completo',
+        'nomeUsuario',
+        'nome_usuario',
+        'nome',
+      ]).toLowerCase();
+
+      const bateUsuario =
+        (usuarioId && itemUsuarioId === usuarioId) ||
+        (nomeUsuario && itemNome === nomeUsuario);
+
+      if (!bateUsuario) continue;
+
+      const achada =
+        extrairCampoTexto(rec, CHAVES_PORTARIA) ||
+        extrairCampoTexto(rec.designacao, CHAVES_PORTARIA) ||
+        extrairCampoTexto(rec.portariaObj, CHAVES_PORTARIA);
+      if (achada) return achada;
+    }
+  }
+
   return '';
 }
 
 function montarAvaliadorAPartirDeOpcao(
   base: AvaliadorDesempenho,
-  opcao: OpcaoUsuarioContrato
+  opcao: OpcaoUsuarioContrato,
+  dbRecord?: Record<string, unknown>,
+  contratoId?: string
 ): AvaliadorDesempenho {
   const uRecord = opcao.usuario as unknown as Record<string, unknown>;
   const vRecord = opcao.vinculo as unknown as Record<string, unknown> | undefined;
@@ -69,9 +164,7 @@ function montarAvaliadorAPartirDeOpcao(
     extrairCampoTexto(uRecord, ['matricula', 'matriculaFuncional', 'matricula_funcional']) ||
     extrairCampoTexto(vRecord, ['matricula']);
 
-  const portariaAuto =
-    extrairCampoTexto(vRecord, ['portaria', 'numeroPortaria', 'numero_portaria']) ||
-    extrairCampoTexto(uRecord, ['portaria', 'numeroPortaria', 'numero_portaria']);
+  const portariaAuto = extrairPortariaDeOpcao(opcao, dbRecord, contratoId);
 
   return {
     ...base,
@@ -121,6 +214,7 @@ export default function AvaliacaoDesempenhoTab({
   avaliadorSelecionado,
 }: Props) {
   const { db, saveAvaliacaoDesempenho, deleteAvaliacaoDesempenho, pushToast } = useFiscalStore();
+  const dbRecord = useMemo(() => db as unknown as Record<string, unknown>, [db]);
 
   const aditivosContrato = useMemo(
     () =>
@@ -163,7 +257,6 @@ export default function AvaliacaoDesempenhoTab({
   }, [db.medicoes, contrato.id, medicao.numero]);
 
   const usuariosDisponiveis = useMemo<UsuarioCandidatoAvaliador[]>(() => {
-    const dbRecord = db as unknown as Record<string, unknown>;
     const usuariosRaw = Array.isArray(dbRecord.usuarios) ? dbRecord.usuarios : [];
     const vinculosRaw = Array.isArray(dbRecord.vinculosContrato)
       ? dbRecord.vinculosContrato
@@ -188,6 +281,10 @@ export default function AvaliacaoDesempenhoTab({
           (v) => extrairCampoTexto(v, ['usuarioId', 'usuario_id']) === id
         );
 
+        const portariaEncontrada =
+          extrairCampoTexto(vinculo, CHAVES_PORTARIA) ||
+          extrairCampoTexto(u, CHAVES_PORTARIA);
+
         return {
           id,
           nomeCompleto,
@@ -202,9 +299,7 @@ export default function AvaliacaoDesempenhoTab({
           matricula:
             extrairCampoTexto(u, ['matricula', 'matriculaFuncional', 'matricula_funcional']) ||
             extrairCampoTexto(vinculo, ['matricula']),
-          portaria:
-            extrairCampoTexto(vinculo, ['portaria', 'numeroPortaria', 'numero_portaria']) ||
-            extrairCampoTexto(u, ['portaria', 'numeroPortaria', 'numero_portaria']),
+          portaria: portariaEncontrada,
           papelContrato: extrairCampoTexto(vinculo, ['papel', 'perfil', 'funcao']),
           vinculado: idsVinculados.has(id),
         };
@@ -216,7 +311,7 @@ export default function AvaliacaoDesempenhoTab({
       : lista;
 
     return filtrados.sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-BR'));
-  }, [db, contrato.id]);
+  }, [dbRecord, contrato.id]);
 
   const [diretoria, setDiretoria] = useState('');
   const [regional, setRegional] = useState('');
@@ -306,11 +401,13 @@ export default function AvaliacaoDesempenhoTab({
 
     setAvaliadores((prev) =>
       prev.map((av, idx) =>
-        idx === 0 ? montarAvaliadorAPartirDeOpcao(av, avaliadorSelecionado) : av
+        idx === 0
+          ? montarAvaliadorAPartirDeOpcao(av, avaliadorSelecionado, dbRecord, contrato.id)
+          : av
       )
     );
     setModoManualPorAvaliador((prev) => ({ ...prev, 0: false }));
-  }, [avaliadorSelecionado, medicao.id]);
+  }, [avaliadorSelecionado, medicao.id, dbRecord, contrato.id]);
 
   const mediaAnteriorParsed = useMemo<number | null>(() => {
     const cleaned = mediaAnteriorInput.trim().replace(/\s+/g, '');
