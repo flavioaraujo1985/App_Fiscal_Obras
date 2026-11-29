@@ -7,8 +7,57 @@ import StatusTag from '../../components/StatusTag';
 import { medicaoService } from '../../services/medicao.service';
 import { gerarPdfBoletimMedicao } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
-import type { Contrato, Medicao } from '../../types';
+import type { AssinaturaEletronica, Contrato, Medicao } from '../../types';
 import { formatCurrencyBR, formatDateBR } from '../../utils/engineering';
+
+interface PerfilUsuarioStorage {
+  id: string;
+  nomeCompleto?: string;
+  cargo?: string;
+  registroProfissional?: string;
+  matricula?: string;
+  portaria?: string;
+  ativo?: boolean;
+}
+
+interface VinculoContratoStorage {
+  id: string;
+  contratoId?: string;
+  contrato_id?: string;
+  usuarioId?: string;
+  usuario_id?: string;
+  papelContrato?: string;
+  papel_contrato?: string;
+  portariaDesignacao?: string;
+  portaria?: string;
+  ativo?: boolean;
+}
+
+function lerArrayStorage<T>(chave: string): T[] {
+  try {
+    const raw = localStorage.getItem(chave);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
+  switch (papel) {
+    case 'FISCAL_TITULAR':
+      return 'Fiscal Titular do Contrato';
+    case 'FISCAL_SUBSTITUTO':
+      return 'Fiscal Substituto do Contrato';
+    case 'GESTOR_CONTRATO':
+      return 'Gestor do Contrato';
+    case 'VISUALIZADOR':
+      return 'Visualizador';
+    default:
+      return cargoFallback || 'Fiscal do Contrato';
+  }
+}
 
 export default function ResumoMedicao({
   medicao,
@@ -87,43 +136,54 @@ export default function ResumoMedicao({
   const handlePuxarAssinaturasVinculadas = async () => {
     setPuxandoAssinaturas(true);
     try {
-      const estadoDb = db as unknown as Record<string, unknown>;
-      const assinaturasDiretas = Array.isArray(estadoDb.assinaturas)
-        ? (estadoDb.assinaturas as Array<Record<string, unknown>>)
-        : [];
+      const vinculos = lerArrayStorage<VinculoContratoStorage>('fiscalobra_contrato_usuarios_v1');
+      const perfis = lerArrayStorage<PerfilUsuarioStorage>('fiscalobra_perfis_usuario_v1');
 
-      const medicoesDoContrato = db.medicoes.filter((m) => m.contratoId === contrato.id);
-      const assinaturasOutrasMedicoes = medicoesDoContrato.flatMap((m) =>
-        Array.isArray(m.assinaturas) ? (m.assinaturas as unknown as Array<Record<string, unknown>>) : []
-      );
-
-      const candidatos = [...assinaturasDiretas, ...assinaturasOutrasMedicoes].filter((item) => {
-        const itemContratoId = item.contratoId ?? item.contrato_id;
-        const itemMedicaoId = item.medicaoId ?? item.medicao_id;
-        return itemContratoId === contrato.id || itemMedicaoId === medicao.id;
+      const vinculosDoContrato = vinculos.filter((v) => {
+        const vContratoId = v.contratoId ?? v.contrato_id;
+        return vContratoId === contrato.id && v.ativo !== false;
       });
 
-      const atuais = (medicao.assinaturas ?? []) as unknown as Array<Record<string, unknown>>;
+      const candidatos: AssinaturaEletronica[] = vinculosDoContrato.map((v, idx) => {
+        const vUsuarioId = v.usuarioId ?? v.usuario_id;
+        const perfil = perfis.find((p) => p.id === vUsuarioId);
+        const papel = v.papelContrato ?? v.papel_contrato;
+        const cargoBase = formatarPapelContrato(papel, perfil?.cargo);
+        const portaria = v.portariaDesignacao ?? v.portaria ?? perfil?.portaria;
+        const cargoFinal = portaria ? `${cargoBase} · Portaria ${portaria}` : cargoBase;
+        const registroFinal = perfil?.registroProfissional || perfil?.matricula || undefined;
+        const nomeFinal = perfil?.nomeCompleto?.trim() || vUsuarioId || 'Responsável Vinculado';
+
+        return {
+          id: `sig-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          nome: nomeFinal,
+          cargo: cargoFinal,
+          registro: registroFinal,
+          dataHora: new Date().toISOString(),
+        };
+      });
+
+      const atuais = medicao.assinaturas ?? [];
       const novas = candidatos.filter((cand) => {
-        const chaveCand = `${String(cand.nome ?? '')}|${String(cand.cargo ?? '')}|${String(
-          cand.registro ?? ''
-        )}`.toLowerCase();
+        const chaveCand = `${cand.nome}|${cand.cargo}|${cand.registro ?? ''}`.toLowerCase();
         return !atuais.some((at) => {
-          const chaveAt = `${String(at.nome ?? '')}|${String(at.cargo ?? '')}|${String(
-            at.registro ?? ''
-          )}`.toLowerCase();
-          return (cand.id && at.id && cand.id === at.id) || (chaveCand !== '||' && chaveCand === chaveAt);
+          const chaveAt = `${at.nome}|${at.cargo}|${at.registro ?? ''}`.toLowerCase();
+          return chaveCand === chaveAt;
         });
       });
 
       if (novas.length === 0) {
-        pushToast('info', 'Nenhuma nova assinatura vinculada encontrada para este contrato/medição.');
+        pushToast(
+          'info',
+          vinculosDoContrato.length === 0
+            ? `Nenhum vínculo ativo encontrado para o contrato ${contrato.id}.`
+            : 'As assinaturas vinculadas deste contrato já constam no boletim.'
+        );
         return;
       }
 
       for (const sig of novas) {
-        const { id: _id, criadoEm: _criadoEm, ...payload } = sig;
-        await addAssinaturaEntidade('MEDICAO', medicao.id, payload as never);
+        await addAssinaturaEntidade('MEDICAO', medicao.id, sig);
       }
 
       pushToast(
