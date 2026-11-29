@@ -15,6 +15,7 @@ export interface PerfilUsuario {
   registroProfissional?: string;
   matricula?: string;
   lotacao?: string;
+  portaria?: string;
   ativo: boolean;
   criadoEm: string;
   atualizadoEm: string;
