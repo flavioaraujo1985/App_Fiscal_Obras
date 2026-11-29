@@ -27,6 +27,7 @@ import StatusTag from '../../components/StatusTag';
 import { contratoService } from '../../services/contrato.service';
 import { deviceStorage } from '../../services/deviceStorage';
 import { gerarPdfFichaContrato } from '../../services/pdfGenerator';
+import { listarPerfisUsuario } from '../../services/usuariosStorage';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { ChecklistContrato, ContratoStatus, ItemContrato } from '../../types';
 import {
@@ -160,6 +161,9 @@ export default function ContratoDetalhe() {
   const [usuarioResponsavelSelecionado, setUsuarioResponsavelSelecionado] =
     useState<OpcaoUsuarioContrato | null>(null);
   const [usuarioEdicaoContratoId, setUsuarioEdicaoContratoId] = useState('');
+  const [usuarioAssinaturaId, setUsuarioAssinaturaId] = useState('');
+  const [usuarioAssinaturaSelecionado, setUsuarioAssinaturaSelecionado] =
+    useState<OpcaoUsuarioContrato | null>(null);
 
   const [editContratoOpen, setEditContratoOpen] = useState(false);
   const [ecNumero, setEcNumero] = useState('');
@@ -249,6 +253,22 @@ export default function ContratoDetalhe() {
   const itensContrato = db.itensContrato.filter((i) => i.contratoId === contrato.id);
   const etapasContrato = db.etapasCronograma.filter((e) => e.contratoId === contrato.id);
   const progressoFisico = contratoService.calcularProgressoFisico(etapasContrato);
+
+  const perfisCadastrados = useMemo(() => listarPerfisUsuario(), []);
+  const fiscalCadastrado = useMemo(
+    () =>
+      perfisCadastrados.find(
+        (u) => u.nomeCompleto.trim().toLowerCase() === contrato.fiscal.trim().toLowerCase()
+      ),
+    [perfisCadastrados, contrato.fiscal]
+  );
+  const gestorCadastrado = useMemo(
+    () =>
+      perfisCadastrados.find(
+        (u) => u.nomeCompleto.trim().toLowerCase() === contrato.gestor.trim().toLowerCase()
+      ),
+    [perfisCadastrados, contrato.gestor]
+  );
 
   const eventosContrato = useMemo(
     () => ordenarEventosCronologicamente(registrosPorContrato[contrato.id] ?? []),
@@ -584,6 +604,57 @@ export default function ContratoDetalhe() {
     });
     setEditingItemId(null);
   };
+
+  const presetsAssinatura = useMemo(() => {
+    const lista: Array<{
+      label: string;
+      nome: string;
+      cargo?: string;
+      registro?: string;
+    }> = [
+      {
+        label: 'Fiscal',
+        nome: contrato.fiscal,
+        cargo: fiscalCadastrado?.cargo || 'Fiscal do Contrato',
+        registro: fiscalCadastrado?.registroProfissional || '',
+      },
+      {
+        label: 'Gestor',
+        nome: contrato.gestor,
+        cargo: gestorCadastrado?.cargo || 'Gestor do Contrato',
+        registro: gestorCadastrado?.registroProfissional || '',
+      },
+    ];
+
+    if (usuarioAssinaturaSelecionado) {
+      lista.unshift({
+        label: 'Usuário Cadastrado',
+        nome: usuarioAssinaturaSelecionado.usuario.nomeCompleto,
+        cargo:
+          usuarioAssinaturaSelecionado.usuario.cargo ||
+          usuarioAssinaturaSelecionado.papelContrato ||
+          'Responsável Técnico',
+        registro: usuarioAssinaturaSelecionado.usuario.registroProfissional || '',
+      });
+    }
+
+    lista.push({
+      label: 'Contratada',
+      nome: contrato.contratada,
+      cargo: 'Representante da Contratada',
+      registro: contrato.cnpj,
+    });
+
+    return lista;
+  }, [
+    contrato.fiscal,
+    contrato.gestor,
+    contrato.contratada,
+    contrato.cnpj,
+    fiscalCadastrado,
+    gestorCadastrado,
+    usuarioAssinaturaSelecionado,
+  ]);
 
   return (
     <div className="space-y-6">
@@ -1374,29 +1445,23 @@ export default function ContratoDetalhe() {
             </div>
           </div>
 
+          <div className="bg-white border border-slate-200 rounded-lg p-4 no-print">
+            <SeletorUsuariosVinculados
+              contratoId={contrato.id}
+              valorSelecionado={usuarioAssinaturaId}
+              rotulo="Carregar nome, cargo e registro profissional do usuário cadastrado para assinatura"
+              onSelecionarUsuario={(op) => {
+                setUsuarioAssinaturaId(op ? op.usuario.id : '');
+                setUsuarioAssinaturaSelecionado(op);
+              }}
+            />
+          </div>
+
           <AssinaturasPanel
             titulo="Campos de Assinatura Física da Ficha do Contrato"
             documentoRef={`CONTRATO-${contrato.numero}`}
             assinaturas={contrato.assinaturas ?? []}
-            presets={[
-              {
-                label: 'Fiscal',
-                nome: contrato.fiscal,
-                cargo: 'Fiscal do Contrato',
-                registro: db.configuracoes.creaFiscal,
-              },
-              {
-                label: 'Gestor',
-                nome: contrato.gestor,
-                cargo: 'Gestor do Contrato',
-              },
-              {
-                label: 'Contratada',
-                nome: contrato.contratada,
-                cargo: 'Representante da Contratada',
-                registro: contrato.cnpj,
-              },
-            ]}
+            presets={presetsAssinatura}
             onAdd={(sig) => addAssinaturaEntidade('CONTRATO', contrato.id, sig)}
             onRemove={(sigId) => removeAssinaturaEntidade('CONTRATO', contrato.id, sigId)}
           />
