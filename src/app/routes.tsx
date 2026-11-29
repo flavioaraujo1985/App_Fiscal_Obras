@@ -17,6 +17,7 @@ import Medicoes from '../pages/medicoes';
 import MedicaoDetalhe from '../pages/medicoes/MedicaoDetalhe';
 import RecebimentoPage from '../pages/recebimento';
 import RelatoriosPage from '../pages/relatorios';
+import Usuarios from '../pages/Usuarios';
 
 export function AppRoutes() {
   return (
@@ -38,6 +39,7 @@ export function AppRoutes() {
         <Route path="/garantias" element={<GarantiasPage />} />
         <Route path="/recebimento" element={<RecebimentoPage />} />
         <Route path="/relatorios" element={<RelatoriosPage />} />
+        <Route path="/usuarios" element={<Usuarios />} />
         <Route path="/configuracoes" element={<ConfiguracoesPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
