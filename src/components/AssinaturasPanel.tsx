@@ -1,4 +1,4 @@
-import { PenLine, Plus, Trash2 } from 'lucide-react';
+import { PenLine, Plus, Trash2, UserCheck } from 'lucide-react';
 import { useState } from 'react';
 import type { AssinaturaEletronica } from '../types';
 
@@ -16,6 +16,8 @@ interface AssinaturasPanelProps {
   presets?: SignerPreset[];
   onAdd: (assinatura: AssinaturaEletronica) => Promise<void>;
   onRemove?: (assinaturaId: string) => Promise<void>;
+  onPullLinked?: () => Promise<void> | void;
+  pullLinkedLabel?: string;
 }
 
 export default function AssinaturasPanel({
@@ -24,17 +26,30 @@ export default function AssinaturasPanel({
   presets = [],
   onAdd,
   onRemove,
+  onPullLinked,
+  pullLinkedLabel = 'Puxar Assinaturas Vinculadas',
 }: AssinaturasPanelProps) {
   const firstPreset = presets[0];
   const [nome, setNome] = useState(firstPreset?.nome ?? '');
   const [cargo, setCargo] = useState(firstPreset?.cargo ?? 'Fiscal do Contrato');
   const [registro, setRegistro] = useState(firstPreset?.registro ?? '');
   const [saving, setSaving] = useState(false);
+  const [pulling, setPulling] = useState(false);
 
   const applyPreset = (p: SignerPreset) => {
     setNome(p.nome);
     setCargo(p.cargo);
     setRegistro(p.registro ?? '');
+  };
+
+  const handlePullLinkedClick = async () => {
+    if (!onPullLinked) return;
+    setPulling(true);
+    try {
+      await onPullLinked();
+    } finally {
+      setPulling(false);
+    }
   };
 
   const handleAddField = async (e: React.FormEvent) => {
@@ -66,9 +81,22 @@ export default function AssinaturasPanel({
             </p>
           </div>
         </div>
-        <span className="font-mono text-xs text-slate-500">
-          {assinaturas.length} campo(s) definido(s)
-        </span>
+        <div className="flex items-center gap-3">
+          {onPullLinked && (
+            <button
+              type="button"
+              disabled={pulling}
+              onClick={() => void handlePullLinkedClick()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span>{pulling ? 'Puxando...' : pullLinkedLabel}</span>
+            </button>
+          )}
+          <span className="font-mono text-xs text-slate-500">
+            {assinaturas.length} campo(s) definido(s)
+          </span>
+        </div>
       </div>
 
       {presets.length > 0 && (
