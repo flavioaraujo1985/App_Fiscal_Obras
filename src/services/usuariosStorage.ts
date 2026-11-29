@@ -68,7 +68,6 @@ export function criarOuAtualizarPerfilUsuario(dados: {
     };
   }
 
-  // Garante que não fique nenhum ADMIN ativo se o usuário atual for o único ADMIN ativo e estiver sendo inativado ou rebaixado
   if (dados.id) {
     const adminsAtivos = atual.filter((u) => u.perfil === 'ADMIN' && u.ativo);
     const alvoEraAdminAtivo = adminsAtivos.some((u) => u.id === dados.id);
@@ -154,7 +153,6 @@ export function excluirPerfilUsuario(usuarioId: string): {
   const novaLista = atual.filter((u) => u.id !== usuarioId);
   salvarPerfisUsuario(novaLista);
 
-  // Remove vínculos associados ao usuário excluído
   const vinculosAtuais = listarVinculosContrato();
   const vinculosRestantes = vinculosAtuais.filter((v) => v.usuarioId !== usuarioId);
   salvarVinculosContrato(vinculosRestantes);
@@ -230,6 +228,67 @@ export function vincularUsuarioAoContrato(dados: {
   const novaLista = [novoVinculo, ...atual];
   salvarVinculosContrato(novaLista);
   return { ok: true, vinculo: novoVinculo, lista: novaLista };
+}
+
+export function atualizarVinculoContrato(dados: {
+  id: string;
+  contratoId: string;
+  usuarioId: string;
+  papelContrato: PapelContrato;
+  portariaDesignacao?: string;
+  dataInicio?: string;
+  dataFim?: string;
+  ativo: boolean;
+}): { ok: boolean; erro?: string; vinculo?: VinculoContratoUsuario; lista: VinculoContratoUsuario[] } {
+  const atual = listarVinculosContrato();
+
+  if (!dados.contratoId || !dados.usuarioId) {
+    return {
+      ok: false,
+      erro: 'Selecione o contrato e o usuário.',
+      lista: atual,
+    };
+  }
+
+  const existente = atual.find((v) => v.id === dados.id);
+  if (!existente) {
+    return {
+      ok: false,
+      erro: 'Vínculo não encontrado.',
+      lista: atual,
+    };
+  }
+
+  const duplicadoAtivo = atual.find(
+    (v) =>
+      v.id !== dados.id &&
+      v.contratoId === dados.contratoId &&
+      v.usuarioId === dados.usuarioId &&
+      v.papelContrato === dados.papelContrato &&
+      v.ativo
+  );
+  if (duplicadoAtivo) {
+    return {
+      ok: false,
+      erro: 'Já existe outro vínculo ativo com este mesmo usuário e papel neste contrato.',
+      lista: atual,
+    };
+  }
+
+  const atualizadoItem: VinculoContratoUsuario = {
+    ...existente,
+    contratoId: dados.contratoId,
+    usuarioId: dados.usuarioId,
+    papelContrato: dados.papelContrato,
+    portariaDesignacao: dados.portariaDesignacao?.trim() || undefined,
+    dataInicio: dados.dataInicio || undefined,
+    dataFim: dados.dataFim || undefined,
+    ativo: dados.ativo,
+  };
+
+  const novaLista = atual.map((v) => (v.id === dados.id ? atualizadoItem : v));
+  salvarVinculosContrato(novaLista);
+  return { ok: true, vinculo: atualizadoItem, lista: novaLista };
 }
 
 export function alternarStatusVinculo(vinculoId: string): VinculoContratoUsuario[] {
