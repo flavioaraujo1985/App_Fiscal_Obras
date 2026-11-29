@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, ClipboardCheck, FileDown, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import type { OpcaoUsuarioContrato } from '../../components/SeletorUsuariosVinculados';
 import { gerarPdfAvaliacaoDesempenho } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type {
@@ -23,6 +24,7 @@ import {
 interface Props {
   medicao: Medicao;
   contrato: Contrato;
+  avaliadorSelecionado?: OpcaoUsuarioContrato | null;
 }
 
 interface UsuarioCandidatoAvaliador {
@@ -46,6 +48,38 @@ function extrairCampoTexto(obj: unknown, chaves: string[]): string {
     }
   }
   return '';
+}
+
+function montarAvaliadorAPartirDeOpcao(
+  base: AvaliadorDesempenho,
+  opcao: OpcaoUsuarioContrato
+): AvaliadorDesempenho {
+  const uRecord = opcao.usuario as unknown as Record<string, unknown>;
+  const vRecord = opcao.vinculo as unknown as Record<string, unknown> | undefined;
+
+  const partesCargoRegistro: string[] = [];
+  if (opcao.usuario.cargo?.trim()) {
+    partesCargoRegistro.push(opcao.usuario.cargo.trim());
+  }
+  if (opcao.usuario.registroProfissional?.trim()) {
+    partesCargoRegistro.push(opcao.usuario.registroProfissional.trim());
+  }
+
+  const matriculaAuto =
+    extrairCampoTexto(uRecord, ['matricula', 'matriculaFuncional', 'matricula_funcional']) ||
+    extrairCampoTexto(vRecord, ['matricula']);
+
+  const portariaAuto =
+    extrairCampoTexto(vRecord, ['portaria', 'numeroPortaria', 'numero_portaria']) ||
+    extrairCampoTexto(uRecord, ['portaria', 'numeroPortaria', 'numero_portaria']);
+
+  return {
+    ...base,
+    nome: opcao.usuario.nomeCompleto.trim(),
+    cargoRegistro: partesCargoRegistro.join(' · ') || base.cargoRegistro || opcao.papelContrato || '',
+    matricula: matriculaAuto || '',
+    portaria: portariaAuto || '',
+  };
 }
 
 function buildDefaultAvaliadores(
@@ -81,7 +115,11 @@ function buildDefaultAvaliadores(
   ];
 }
 
-export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
+export default function AvaliacaoDesempenhoTab({
+  medicao,
+  contrato,
+  avaliadorSelecionado,
+}: Props) {
   const { db, saveAvaliacaoDesempenho, deleteAvaliacaoDesempenho, pushToast } = useFiscalStore();
 
   const aditivosContrato = useMemo(
@@ -112,7 +150,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
     [db.naoConformidades, contrato.id]
   );
 
-  // Locate most recent prior measurement with an evaluation on this contract
   const avaliacaoAnteriorMedicao = useMemo(() => {
     const anteriores = db.medicoes
       .filter(
@@ -208,8 +245,8 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
   const [maEmAndamento, setMaEmAndamento] = useState(false);
   const mediaAnteriorInputRef = useRef<HTMLInputElement>(null);
   const lastHydratedKeyRef = useRef<string>('');
+  const lastAppliedExternoIdRef = useRef<string>('');
 
-  // Hydrate form when measurement changes or a new saved evaluation is persisted
   useEffect(() => {
     const hydrationKey = `${medicao.id}:${medicao.avaliacaoDesempenho?.atualizadoEm ?? 'unsaved'}:${avaliacaoAnteriorMedicao?.id ?? 'no-prev'}`;
     if (lastHydratedKeyRef.current === hydrationKey) return;
@@ -258,7 +295,22 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
       );
     }
     setModoManualPorAvaliador({});
+    lastAppliedExternoIdRef.current = '';
   }, [medicao.id, medicao.avaliacaoDesempenho, avaliacaoAnteriorMedicao, contrato, db.configuracoes.creaFiscal, db.configuracoes.secretaria]);
+
+  useEffect(() => {
+    if (!avaliadorSelecionado) return;
+    const chaveSelecao = `${medicao.id}:${avaliadorSelecionado.usuario.id}`;
+    if (lastAppliedExternoIdRef.current === chaveSelecao) return;
+    lastAppliedExternoIdRef.current = chaveSelecao;
+
+    setAvaliadores((prev) =>
+      prev.map((av, idx) =>
+        idx === 0 ? montarAvaliadorAPartirDeOpcao(av, avaliadorSelecionado) : av
+      )
+    );
+    setModoManualPorAvaliador((prev) => ({ ...prev, 0: false }));
+  }, [avaliadorSelecionado, medicao.id]);
 
   const mediaAnteriorParsed = useMemo<number | null>(() => {
     const cleaned = mediaAnteriorInput.trim().replace(/\s+/g, '');
@@ -371,8 +423,8 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
           ...av,
           nome: candidato.nomeCompleto,
           cargoRegistro: cargoRegistroPreenchido,
-          matricula: candidato.matricula || av.matricula,
-          portaria: candidato.portaria || av.portaria,
+          matricula: candidato.matricula || '',
+          portaria: candidato.portaria || '',
         };
       })
     );
@@ -441,7 +493,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
 
   return (
     <div className="space-y-5">
-      {/* Top Action & Synced Identity Header */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="bg-[#1B365D] text-white px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -501,7 +552,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
           </div>
         </div>
 
-        {/* Read-only synced Boletim & Contrato metadata + editable org/address fields */}
         <div className="p-4 sm:p-5 space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
@@ -625,7 +675,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
             </div>
           </div>
 
-          {/* Synced Contrato / Aditivo / Boletim de Medição summary strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#DCE6F1]/40 border border-slate-200 rounded-md p-3 text-xs">
             <div>
               <div className="text-[11px] font-semibold text-slate-500">
@@ -676,7 +725,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
         </div>
       </div>
 
-      {/* Scoring Table Matching PDF Template */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50">
           <div>
@@ -749,7 +797,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
                     {item.peso}
                   </td>
 
-                  {/* BOM (75) */}
                   <td className="px-2 py-2 border border-slate-200">
                     <div className="flex items-center gap-1.5">
                       <button
@@ -777,7 +824,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
                     </div>
                   </td>
 
-                  {/* REGULAR (50) */}
                   <td className="px-2 py-2 border border-slate-200">
                     <div className="flex items-center gap-1.5">
                       <button
@@ -809,7 +855,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
                     </div>
                   </td>
 
-                  {/* RUIM (0) */}
                   <td className="px-2 py-2 border border-slate-200">
                     <div className="flex items-center gap-1.5">
                       <button
@@ -839,7 +884,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
                     </div>
                   </td>
 
-                  {/* Nota calculada */}
                   <td className="px-3 py-2.5 border border-slate-200 text-right font-mono tabular-nums bg-slate-50">
                     <div className="font-bold text-slate-900">
                       {formatNumberBR(item.notaFinal)}
@@ -865,7 +909,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
           </table>
         </div>
 
-        {/* Summary Metrics Row: MA | NMA | MAA */}
         <div className="grid grid-cols-1 md:grid-cols-3 border-t border-slate-200 divide-y md:divide-y-0 md:divide-x divide-slate-200">
           <div className="p-4 bg-[#DCE6F1]/35 space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -978,7 +1021,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
         </div>
       </div>
 
-      {/* Compliance & Observations */}
       <div className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
           <div className="text-xs font-bold text-slate-900">
@@ -1041,7 +1083,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
         </div>
       </div>
 
-      {/* Physical Signatures Footer (Editable fields + Pen-signature line preview) */}
       <div className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
           <div>
@@ -1061,10 +1102,7 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {avaliadores.map((av, idx) => {
             const usarInputManual =
-              Boolean(modoManualPorAvaliador[idx]) ||
-              usuariosDisponiveis.length === 0 ||
-              (av.nome.trim() !== '' &&
-                !usuariosDisponiveis.some((u) => u.nomeCompleto === av.nome.trim()));
+              Boolean(modoManualPorAvaliador[idx]) || usuariosDisponiveis.length === 0;
 
             return (
               <div
@@ -1105,6 +1143,10 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded text-slate-900"
                     >
                       <option value="">Selecione o avaliador...</option>
+                      {av.nome &&
+                        !usuariosDisponiveis.some((u) => u.nomeCompleto === av.nome) && (
+                          <option value={av.nome}>{av.nome}</option>
+                        )}
                       {usuariosDisponiveis.map((u) => (
                         <option key={u.id} value={u.nomeCompleto}>
                           {u.nomeCompleto}
@@ -1139,7 +1181,6 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
                   </div>
                 </div>
 
-                {/* Pen-signature box preview */}
                 <div className="bg-white border border-slate-200 rounded p-3 pt-8 text-center">
                   <div className="border-t border-slate-400 pt-1.5">
                     <div className="text-xs font-bold italic text-slate-900">
