@@ -43,10 +43,12 @@ export function criarOuAtualizarPerfilUsuario(dados: {
   registroProfissional?: string;
   matricula?: string;
   lotacao?: string;
+  portaria?: string;
   ativo: boolean;
 }): { ok: boolean; erro?: string; perfil?: PerfilUsuario; lista: PerfilUsuario[] } {
   const nomeLimpo = dados.nomeCompleto.trim();
   const emailLimpo = dados.email.trim().toLowerCase();
+  const portariaLimpa = dados.portaria?.trim() || undefined;
 
   if (!nomeLimpo || !emailLimpo) {
     return {
@@ -102,12 +104,24 @@ export function criarOuAtualizarPerfilUsuario(dados: {
       registroProfissional: dados.registroProfissional?.trim() || undefined,
       matricula: dados.matricula?.trim() || undefined,
       lotacao: dados.lotacao?.trim() || undefined,
+      portaria: portariaLimpa,
       ativo: dados.ativo,
       atualizadoEm: agora,
     };
 
     const novaLista = atual.map((u) => (u.id === dados.id ? atualizadoItem : u));
     salvarPerfisUsuario(novaLista);
+
+    if (portariaLimpa) {
+      const vinculosAtuais = listarVinculosContrato();
+      const vinculosAtualizados = vinculosAtuais.map((v) =>
+        v.usuarioId === atualizadoItem.id && v.ativo
+          ? { ...v, portariaDesignacao: v.portariaDesignacao || portariaLimpa }
+          : v
+      );
+      salvarVinculosContrato(vinculosAtualizados);
+    }
+
     return { ok: true, perfil: atualizadoItem, lista: novaLista };
   }
 
@@ -120,6 +134,7 @@ export function criarOuAtualizarPerfilUsuario(dados: {
     registroProfissional: dados.registroProfissional?.trim() || undefined,
     matricula: dados.matricula?.trim() || undefined,
     lotacao: dados.lotacao?.trim() || undefined,
+    portaria: portariaLimpa,
     ativo: dados.ativo,
     criadoEm: agora,
     atualizadoEm: agora,
@@ -213,12 +228,16 @@ export function vincularUsuarioAoContrato(dados: {
     };
   }
 
+  const perfilDoUsuario = listarPerfisUsuario().find((u) => u.id === dados.usuarioId);
+  const portariaFinal =
+    dados.portariaDesignacao?.trim() || perfilDoUsuario?.portaria?.trim() || undefined;
+
   const novoVinculo: VinculoContratoUsuario = {
     id: gerarId('vinc'),
     contratoId: dados.contratoId,
     usuarioId: dados.usuarioId,
     papelContrato: dados.papelContrato,
-    portariaDesignacao: dados.portariaDesignacao?.trim() || undefined,
+    portariaDesignacao: portariaFinal,
     dataInicio: dados.dataInicio || undefined,
     dataFim: dados.dataFim || undefined,
     ativo: dados.ativo ?? true,
