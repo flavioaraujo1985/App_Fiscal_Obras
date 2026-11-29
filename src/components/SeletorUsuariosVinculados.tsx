@@ -9,6 +9,8 @@ import {
 export interface OpcaoUsuarioContrato {
   usuario: PerfilUsuario;
   papelContrato?: string;
+  registroProfissional?: string;
+  cargo?: string;
   vinculadoAoContrato: boolean;
 }
 
@@ -46,6 +48,8 @@ export default function SeletorUsuariosVinculados({
       return {
         usuario: u,
         papelContrato: papel,
+        registroProfissional: u.registroProfissional?.trim() || '',
+        cargo: u.cargo?.trim() || '',
         vinculadoAoContrato: Boolean(papel),
       };
     });
@@ -74,9 +78,11 @@ export default function SeletorUsuariosVinculados({
           const tag = op.vinculadoAoContrato
             ? `Vinculado: ${op.papelContrato}`
             : LABEL_PERFIL_SISTEMA[op.usuario.perfil];
+          const regInfo = op.registroProfissional ? ` · ${op.registroProfissional}` : '';
           return (
             <option key={op.usuario.id} value={op.usuario.id}>
               {op.usuario.nomeCompleto} — {tag}
+              {regInfo}
             </option>
           );
         })}
