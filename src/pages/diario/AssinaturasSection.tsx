@@ -1,10 +1,36 @@
 import { CheckCircle2, Plus, Trash2, XCircle } from 'lucide-react';
 import { useState } from 'react';
+import SeletorUsuariosVinculados, {
+  type OpcaoUsuarioContrato,
+} from '../../components/SeletorUsuariosVinculados';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { Assinatura, DiarioObra } from '../../types';
 
+const CARGOS_VALIDOS: Assinatura['cargo'][] = [
+  'Fiscal',
+  'Engenheiro Residente',
+  'Representante da Contratada',
+  'Gestor',
+];
+
+function mapearCargoAssinatura(cargoOuPapel?: string): Assinatura['cargo'] {
+  if (!cargoOuPapel) return 'Fiscal';
+  const normalizado = cargoOuPapel.trim().toLowerCase();
+  const matchExato = CARGOS_VALIDOS.find((c) => c.toLowerCase() === normalizado);
+  if (matchExato) return matchExato;
+  if (normalizado.includes('gestor')) return 'Gestor';
+  if (normalizado.includes('residente') || normalizado.includes('engenheiro')) {
+    return 'Engenheiro Residente';
+  }
+  if (normalizado.includes('contratada')) {
+    return 'Representante da Contratada';
+  }
+  return 'Fiscal';
+}
+
 export default function AssinaturasSection({ diario }: { diario: DiarioObra }) {
   const { db, updateDiario, pushToast } = useFiscalStore();
+  const [usuarioSelecionadoId, setUsuarioSelecionadoId] = useState('');
   const [nome, setNome] = useState(db.configuracoes.fiscalPadrao);
   const [cargo, setCargo] = useState<Assinatura['cargo']>('Fiscal');
   const [registro, setRegistro] = useState(db.configuracoes.creaFiscal);
@@ -12,6 +38,17 @@ export default function AssinaturasSection({ diario }: { diario: DiarioObra }) {
   const temAtividades = diario.atividades.length > 0;
   const temEfetivo = diario.efetivo.length > 0;
   const temFotos = diario.fotos.length > 0;
+
+  const handleSelecionarUsuario = (op: OpcaoUsuarioContrato | null) => {
+    if (!op) {
+      setUsuarioSelecionadoId('');
+      return;
+    }
+    setUsuarioSelecionadoId(op.usuario.id);
+    setNome(op.usuario.nomeCompleto);
+    setCargo(mapearCargoAssinatura(op.usuario.cargo || op.papelContrato));
+    setRegistro(op.usuario.registroProfissional?.trim() || '');
+  };
 
   const handleIncluirCampo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,6 +144,15 @@ export default function AssinaturasSection({ diario }: { diario: DiarioObra }) {
           <p className="text-xs text-slate-500">
             Os nomes e descrições abaixo aparecem no PDF do RDO com linha em branco para assinatura física.
           </p>
+        </div>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-md p-3">
+          <SeletorUsuariosVinculados
+            contratoId={diario.contratoId}
+            valorSelecionado={usuarioSelecionadoId}
+            rotulo="Preencher a partir de usuário cadastrado / vinculado"
+            onSelecionarUsuario={handleSelecionarUsuario}
+          />
         </div>
 
         <form onSubmit={handleIncluirCampo} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
