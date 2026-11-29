@@ -12,6 +12,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   alternarStatusVinculo,
+  atualizarVinculoContrato,
   criarOuAtualizarPerfilUsuario,
   excluirPerfilUsuario,
   listarPerfisUsuario,
@@ -73,6 +74,16 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
   const [vinculoParaExcluir, setVinculoParaExcluir] = useState<VinculoContratoUsuario | null>(
     null
   );
+
+  // Edição de vínculo
+  const [editVinculoTarget, setEditVinculoTarget] = useState<VinculoContratoUsuario | null>(null);
+  const [evContratoId, setEvContratoId] = useState('');
+  const [evUsuarioId, setEvUsuarioId] = useState('');
+  const [evPapelContrato, setEvPapelContrato] = useState<PapelContrato>('FISCAL_TITULAR');
+  const [evPortaria, setEvPortaria] = useState('');
+  const [evDataInicio, setEvDataInicio] = useState('');
+  const [evDataFim, setEvDataFim] = useState('');
+  const [evAtivo, setEvAtivo] = useState(true);
 
   const limparFormularioUsuario = () => {
     setEditandoId(null);
@@ -169,6 +180,42 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
     setDataInicioVinculo('');
     setDataFimVinculo('');
     pushToast('success', 'Usuário vinculado ao contrato com sucesso.');
+  };
+
+  const abrirEdicaoVinculo = (v: VinculoContratoUsuario) => {
+    setEditVinculoTarget(v);
+    setEvContratoId(v.contratoId);
+    setEvUsuarioId(v.usuarioId);
+    setEvPapelContrato(v.papelContrato);
+    setEvPortaria(v.portariaDesignacao ?? '');
+    setEvDataInicio(v.dataInicio ?? '');
+    setEvDataFim(v.dataFim ?? '');
+    setEvAtivo(v.ativo);
+  };
+
+  const handleSalvarEdicaoVinculo = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editVinculoTarget) return;
+
+    const res = atualizarVinculoContrato({
+      id: editVinculoTarget.id,
+      contratoId: contratoFixoId || evContratoId,
+      usuarioId: evUsuarioId,
+      papelContrato: evPapelContrato,
+      portariaDesignacao: evPortaria || undefined,
+      dataInicio: evDataInicio || undefined,
+      dataFim: evDataFim || undefined,
+      ativo: evAtivo,
+    });
+
+    if (!res.ok) {
+      pushToast('error', res.erro || 'Não foi possível atualizar a vinculação.');
+      return;
+    }
+
+    setVinculos(res.lista);
+    setEditVinculoTarget(null);
+    pushToast('success', 'Vinculação atualizada com sucesso.');
   };
 
   const handleToggleVinculo = (vinculoId: string) => {
@@ -641,7 +688,15 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 self-start sm:self-center">
+                    <div className="flex items-center gap-1.5 self-start sm:self-center">
+                      <button
+                        type="button"
+                        onClick={() => abrirEdicaoVinculo(v)}
+                        className="p-1.5 text-slate-400 hover:text-[#004A8F] rounded"
+                        aria-label="Editar vinculação"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleToggleVinculo(v.id)}
@@ -665,6 +720,153 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
           )}
         </div>
       </div>
+
+      {/* Modal de Edição de Vinculação */}
+      {editVinculoTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-lg max-w-xl w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <h2 className="text-base font-bold text-slate-900">
+                Editar Vinculação de Contrato
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditVinculoTarget(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSalvarEdicaoVinculo} className="space-y-4">
+              {!contratoFixoId && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Contrato *
+                  </label>
+                  <select
+                    required
+                    value={evContratoId}
+                    onChange={(e) => setEvContratoId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                  >
+                    {db.contratos.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.numero} — {c.contratada}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Usuário *
+                  </label>
+                  <select
+                    required
+                    value={evUsuarioId}
+                    onChange={(e) => setEvUsuarioId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                  >
+                    {perfis.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.nomeCompleto} ({LABEL_PERFIL_SISTEMA[u.perfil]})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Papel no Contrato *
+                  </label>
+                  <select
+                    value={evPapelContrato}
+                    onChange={(e) => setEvPapelContrato(e.target.value as PapelContrato)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                  >
+                    <option value="FISCAL_TITULAR">Fiscal Titular</option>
+                    <option value="FISCAL_SUBSTITUTO">Fiscal Substituto</option>
+                    <option value="GESTOR_CONTRATO">Gestor do Contrato</option>
+                    <option value="VISUALIZADOR">Visualizador</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Portaria / Designação
+                </label>
+                <input
+                  value={evPortaria}
+                  onChange={(e) => setEvPortaria(e.target.value)}
+                  placeholder="Ex.: Portaria nº 045/2026"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Início do Vínculo
+                  </label>
+                  <input
+                    type="date"
+                    value={evDataInicio}
+                    onChange={(e) => setEvDataInicio(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Fim do Vínculo
+                  </label>
+                  <input
+                    type="date"
+                    value={evDataFim}
+                    onChange={(e) => setEvDataFim(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={evAtivo}
+                    onChange={(e) => setEvAtivo(e.target.checked)}
+                    className="rounded border-slate-300 text-[#004A8F] focus:ring-[#004A8F]"
+                  />
+                  <span>Vínculo ativo</span>
+                </label>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditVinculoTarget(null)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
+                >
+                  Salvar Alterações
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(usuarioParaExcluir)}
