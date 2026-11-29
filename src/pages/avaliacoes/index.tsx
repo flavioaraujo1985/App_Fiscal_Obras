@@ -2,6 +2,9 @@ import { ArrowLeft, ClipboardCheck, Edit3, FileDown, HardHat, Trash2 } from 'luc
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import SeletorUsuariosVinculados, {
+  type OpcaoUsuarioContrato,
+} from '../../components/SeletorUsuariosVinculados';
 import StatCard from '../../components/StatCard';
 import StatusTag from '../../components/StatusTag';
 import { gerarPdfAvaliacaoDesempenho } from '../../services/pdfGenerator';
@@ -22,6 +25,9 @@ export default function AvaliacoesDesempenhoPage() {
   const [medicaoEditandoId, setMedicaoEditandoId] = useState<string | null>(null);
   const [gerandoPdfId, setGerandoPdfId] = useState<string | null>(null);
   const [medicaoParaExcluir, setMedicaoParaExcluir] = useState<Medicao | null>(null);
+  const [avaliadorSelecionadoId, setAvaliadorSelecionadoId] = useState('');
+  const [avaliadorSelecionado, setAvaliadorSelecionado] =
+    useState<OpcaoUsuarioContrato | null>(null);
 
   const contratosFiltrados = useMemo(
     () =>
@@ -31,347 +37,276 @@ export default function AvaliacoesDesempenhoPage() {
     [db.contratos, selectedContratoId]
   );
 
+  const contratoReferenciaId = useMemo(() => {
+    if (selectedContratoId !== 'ALL') return selectedContratoId;
+    return contratosFiltrados[0]?.id ?? '';
+  }, [selectedContratoId, contratosFiltrados]);
+
   const medicoesOrdenadas = useMemo(() => {
     const ctrIds = new Set(contratosFiltrados.map((c) => c.id));
     return db.medicoes
       .filter((m) => ctrIds.has(m.contratoId))
-      .sort((a, b) => {
-        if (a.contratoId !== b.contratoId) {
-          return a.contratoId.localeCompare(b.contratoId);
-        }
-        return b.numero - a.numero;
-      });
+      .sort((a, b) => b.competencia.localeCompare(a.competencia) || b.numero - a.numero);
   }, [db.medicoes, contratosFiltrados]);
 
-  const avaliadas = useMemo(
-    () => medicoesOrdenadas.filter((m) => Boolean(m.avaliacaoDesempenho)),
-    [medicoesOrdenadas]
-  );
+  const avaliacoesComContexto = useMemo(() => {
+    return medicoesOrdenadas
+      .filter((m) => Boolean(m.avaliacaoDesempenho))
+      .map((medicao) => {
+        const contrato = db.contratos.find((c) => c.id === medicao.contratoId);
+        const avaliacao = medicao.avaliacaoDesempenho as AvaliacaoDesempenho;
+        const resumo = calcularAvaliacaoDesempenho(avaliacao);
+        return { medicao, contrato, avaliacao, resumo };
+      });
+  }, [medicoesOrdenadas, db.contratos]);
 
-  const mediaGeralMaa = useMemo(() => {
-    if (avaliadas.length === 0) return 0;
-    const sum = avaliadas.reduce(
-      (acc, m) => acc + (m.avaliacaoDesempenho?.maa ?? 0),
-      0
-    );
-    return sum / avaliadas.length;
-  }, [avaliadas]);
-
-  const mediaGeralNma = useMemo(() => {
-    if (avaliadas.length === 0) return 0;
-    const sum = avaliadas.reduce(
-      (acc, m) => acc + (m.avaliacaoDesempenho?.nma ?? 0),
-      0
-    );
-    return sum / avaliadas.length;
-  }, [avaliadas]);
-
-  const medicaoSelecionada = useMemo(
-    () => db.medicoes.find((m) => m.id === medicaoEditandoId),
-    [db.medicoes, medicaoEditandoId]
-  );
-  const contratoSelecionado = useMemo(
-    () =>
-      medicaoSelecionada
-        ? db.contratos.find((c) => c.id === medicaoSelecionada.contratoId)
-        : undefined,
-    [db.contratos, medicaoSelecionada]
-  );
-
-  const buildSyncedPayloadForPdf = (
-    medicao: Medicao,
-    contrato: Contrato
-  ): AvaliacaoDesempenho => {
-    if (medicao.avaliacaoDesempenho) {
-      return medicao.avaliacaoDesempenho;
+  const indicadoresGerais = useMemo(() => {
+    const total = avaliacoesComContexto.length;
+    if (total === 0) {
+      return { total: 0, mediaNma: 0, mediaMaa: 0, conformeNma: 0 };
     }
-
-    const prevMed = db.medicoes
-      .filter(
-        (m) =>
-          m.contratoId === contrato.id &&
-          m.numero < medicao.numero &&
-          Boolean(m.avaliacaoDesempenho)
-      )
-      .sort((a, b) => b.numero - a.numero)[0];
-
-    const prev = prevMed?.avaliacaoDesempenho;
-    const itens = criarItensAvaliacaoPadrao();
-    const mediaAnterior = prev && Number.isFinite(prev.maa) ? prev.maa : null;
-    const calc = calcularAvaliacaoDesempenho(itens, mediaAnterior);
+    const somaNma = avaliacoesComContexto.reduce((acc, item) => acc + item.resumo.nma, 0);
+    const somaMaa = avaliacoesComContexto.reduce((acc, item) => acc + item.resumo.maa, 0);
+    const conformeNma = avaliacoesComContexto.filter(
+      (item) => item.resumo.nma >= item.resumo.metaMinima
+    ).length;
 
     return {
-      medicaoId: medicao.id,
-      diretoria: prev?.diretoria ?? '',
-      regional: prev?.regional ?? '',
-      gerencia: prev?.gerencia ?? '',
-      unidade: prev?.unidade ?? db.configuracoes.secretaria ?? '',
-      endereco: prev?.endereco ?? '',
-      bairro: prev?.bairro ?? '',
-      cidade: prev?.cidade ?? contrato.municipio ?? '',
-      cep: prev?.cep ?? '',
-      telefone: prev?.telefone ?? '',
-      itens,
-      mediaAnterior,
-      nma: calc.nma,
-      maa: calc.maa,
-      descumpriuClausula: false,
-      observacoes: '',
-      avaliadores:
-        prev?.avaliadores && prev.avaliadores.length === 3
-          ? prev.avaliadores
-          : [
-              {
-                papel: 'Fiscal avaliador 01',
-                nome: contrato.fiscal,
-                cargoRegistro: db.configuracoes.creaFiscal || 'Fiscal do Contrato',
-                matricula: '',
-                portaria: '',
-              },
-              {
-                papel: 'Fiscal avaliador 02',
-                nome: '',
-                cargoRegistro: '',
-                matricula: '',
-                portaria: '',
-              },
-              {
-                papel: 'Gestor avaliador 03',
-                nome: contrato.gestor,
-                cargoRegistro: 'Gestor do Contrato',
-                matricula: '',
-                portaria: '',
-              },
-            ],
-      atualizadoEm: new Date().toISOString(),
+      total,
+      mediaNma: somaNma / total,
+      mediaMaa: somaMaa / total,
+      conformeNma,
     };
-  };
+  }, [avaliacoesComContexto]);
+
+  const medicaoEmEdicao = useMemo(
+    () => medicoesOrdenadas.find((m) => m.id === medicaoEditandoId) ?? null,
+    [medicoesOrdenadas, medicaoEditandoId]
+  );
+
+  const contratoEmEdicao = useMemo(() => {
+    if (!medicaoEmEdicao) return null;
+    return db.contratos.find((c) => c.id === medicaoEmEdicao.contratoId) ?? null;
+  }, [medicaoEmEdicao, db.contratos]);
 
   const handleGerarPdf = async (medicao: Medicao, contrato: Contrato) => {
+    const avaliacaoBase =
+      medicao.avaliacaoDesempenho ??
+      ({
+        id: `aval-${medicao.id}`,
+        medicaoId: medicao.id,
+        contratoId: contrato.id,
+        competencia: medicao.competencia,
+        metaMinima: 0.8,
+        fatorMaximo: 1.0,
+        nma: 0,
+        maa: 0,
+        fatorPagamento: 1.0,
+        valorApurado: medicao.valor,
+        itens: criarItensAvaliacaoPadrao(),
+        atualizadoEm: new Date().toISOString(),
+      } satisfies AvaliacaoDesempenho);
+
+    const avaliacaoCalculada = calcularAvaliacaoDesempenho(avaliacaoBase);
     setGerandoPdfId(medicao.id);
     try {
-      const avaliacao = buildSyncedPayloadForPdf(medicao, contrato);
       await gerarPdfAvaliacaoDesempenho({
-        avaliacao,
         medicao,
         contrato,
-        aditivos: db.aditivos,
+        avaliacao: avaliacaoCalculada,
         config: db.configuracoes,
       });
-      pushToast(
-        'success',
-        `Avaliação de Desempenho nº ${medicao.numero.toString().padStart(2, '0')} exportada em PDF.`
-      );
+      pushToast('success', `PDF da Avaliação de Desempenho (BM #${medicao.numero}) gerado.`);
     } finally {
       setGerandoPdfId(null);
     }
   };
 
-  if (medicaoSelecionada && contratoSelecionado) {
-    return (
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setMedicaoEditandoId(null)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 no-print"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Voltar para Lista de Avaliações de Desempenho</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate(`/medicoes/${medicaoSelecionada.id}`)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004A8F] bg-white border border-slate-300 rounded-md hover:bg-slate-50 no-print"
-          >
-            <HardHat className="w-3.5 h-3.5" />
-            <span>Abrir Boletim de Medição Completo</span>
-          </button>
-        </div>
-
-        <AvaliacaoDesempenhoTab
-          medicao={medicaoSelecionada}
-          contrato={contratoSelecionado}
-        />
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            Avaliação de Desempenho
-          </h1>
+          <button
+            type="button"
+            onClick={() => navigate('/medicoes')}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 mb-2"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Voltar para Medições</span>
+          </button>
+          <h1 className="text-2xl font-bold text-slate-900">Avaliações de Desempenho</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Preenchimento das avaliações por Boletim de Medição e geração direta em PDF com
-            cálculo automático de NMA e MAA.
+            Acompanhamento de NMA, MAA, fator redutor/bonificador e emissão de relatórios de
+            desempenho.
           </p>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          title="Boletins de Medição"
-          value={String(medicoesOrdenadas.length)}
-          subtitle="Disponíveis para avaliação"
-        />
+      {contratoReferenciaId && (
+        <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-2">
+          <SeletorUsuariosVinculados
+            contratoId={contratoReferenciaId}
+            valorSelecionado={avaliadorSelecionadoId}
+            rotulo="Usuário cadastrado / vinculado (avaliador / fiscal)"
+            onSelecionarUsuario={(op) => {
+              setAvaliadorSelecionadoId(op ? op.usuario.id : '');
+              setAvaliadorSelecionado(op);
+            }}
+          />
+          {avaliadorSelecionado && (
+            <div className="text-xs text-slate-600">
+              Avaliador: <strong>{avaliadorSelecionado.usuario.nomeCompleto}</strong>
+              {avaliadorSelecionado.usuario.cargo
+                ? ` · Cargo: ${avaliadorSelecionado.usuario.cargo}`
+                : ''}
+              {avaliadorSelecionado.usuario.registroProfissional
+                ? ` · Registro Profissional: ${avaliadorSelecionado.usuario.registroProfissional}`
+                : ' · Registro Profissional não informado'}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Avaliações Registradas"
-          value={String(avaliadas.length)}
-          tone={avaliadas.length > 0 ? 'success' : 'default'}
+          value={String(indicadoresGerais.total)}
+          subtitle={`Em ${medicoesOrdenadas.length} medição(ões)`}
         />
         <StatCard
-          title="Média NMA"
-          value={avaliadas.length > 0 ? formatNumberBR(mediaGeralNma) : '—'}
-          subtitle="Nota Média no Período"
+          title="NMA Médio"
+          value={formatNumberBR(indicadoresGerais.mediaNma, 2)}
+          subtitle="Meta mínima padrão: 0,80"
+          tone={indicadoresGerais.mediaNma >= 0.8 ? 'success' : 'warning'}
         />
         <StatCard
-          title="Média MAA"
-          value={avaliadas.length > 0 ? formatNumberBR(mediaGeralMaa) : '—'}
-          subtitle="Média Atual Acumulada"
-          tone="success"
+          title="MAA Médio"
+          value={formatNumberBR(indicadoresGerais.mediaMaa, 2)}
+          subtitle="Média de atingimento acumulado"
+        />
+        <StatCard
+          title="Dentro da Meta NMA"
+          value={`${indicadoresGerais.conformeNma}/${indicadoresGerais.total}`}
+          subtitle="Avaliações com NMA >= 0,80"
         />
       </div>
 
+      {medicaoEmEdicao && contratoEmEdicao && (
+        <div className="bg-white border border-[#004A8F]/30 rounded-lg p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Editando Avaliação — BM nº {medicaoEmEdicao.numero} ({medicaoEmEdicao.competencia})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Contrato {contratoEmEdicao.numero} · {contratoEmEdicao.contratada}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMedicaoEditandoId(null)}
+              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded-md hover:bg-slate-200"
+            >
+              Fechar Editor
+            </button>
+          </div>
+
+          <AvaliacaoDesempenhoTab medicao={medicaoEmEdicao} contrato={contratoEmEdicao} />
+        </div>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ClipboardCheck className="w-4 h-4 text-[#004A8F]" />
             <h2 className="text-sm font-semibold text-slate-900">
-              Avaliações por Boletim de Medição ({medicoesOrdenadas.length})
+              Histórico de Avaliações de Desempenho ({avaliacoesComContexto.length})
             </h2>
           </div>
-          <span className="text-xs text-slate-500">
-            Nº, Data e Valor R$ vinculados automaticamente a cada medição
-          </span>
         </div>
 
-        {medicoesOrdenadas.length === 0 ? (
-          <div className="p-10 text-center space-y-3">
+        {avaliacoesComContexto.length === 0 ? (
+          <div className="p-10 text-center space-y-2">
+            <HardHat className="w-8 h-8 text-slate-300 mx-auto" />
             <p className="text-sm font-medium text-slate-700">
-              Nenhum Boletim de Medição cadastrado para os contratos selecionados.
+              Nenhuma avaliação de desempenho lançada ainda.
             </p>
             <p className="text-xs text-slate-500">
-              Crie um Boletim de Medição primeiro para vincular a Avaliação de Desempenho.
+              Abra uma medição para preencher ou calcular a avaliação de desempenho.
             </p>
-            <button
-              type="button"
-              onClick={() => navigate('/medicoes')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
-            >
-              <HardHat className="w-3.5 h-3.5" />
-              <span>Ir para Medições</span>
-            </button>
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {medicoesOrdenadas.map((m) => {
-              const ctr = db.contratos.find((c) => c.id === m.contratoId);
-              if (!ctr) return null;
-              const av = m.avaliacaoDesempenho;
-              const numFmt = m.numero.toString().padStart(2, '0');
-
+            {avaliacoesComContexto.map(({ medicao, contrato, resumo }) => {
+              const atingiuMeta = resumo.nma >= resumo.metaMinima;
               return (
                 <div
-                  key={m.id}
-                  className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/60"
+                  key={medicao.id}
+                  className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70"
                 >
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-slate-900">
-                        Avaliação nº {numFmt} · Boletim de Medição nº {numFmt}
+                      <span className="text-sm font-semibold text-slate-900">
+                        BM nº {medicao.numero} · Competência {medicao.competencia}
                       </span>
+                      {contrato && (
+                        <span className="text-xs font-mono text-[#004A8F]">
+                          Contrato {contrato.numero}
+                        </span>
+                      )}
                       <StatusTag
-                        label={av ? 'Avaliada' : 'Pendente'}
-                        tone={av ? 'success' : 'warning'}
+                        label={atingiuMeta ? 'META ATINGIDA' : 'ABAIXO DA META'}
+                        tone={atingiuMeta ? 'success' : 'warning'}
                       />
-                      {av?.descumpriuClausula && (
-                        <StatusTag label="Cláusula descumprida" tone="error" />
-                      )}
                     </div>
-                    <div className="text-xs text-slate-600 truncate">
-                      <span className="font-mono font-semibold text-[#004A8F]">
-                        {ctr.numero}
-                      </span>{' '}
-                      · {ctr.contratada}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-                      <span>
-                        Data:{' '}
-                        <strong className="font-mono text-slate-800">
-                          {formatDateBR(m.dataFim)}
-                        </strong>
-                      </span>
-                      <span>
-                        Competência:{' '}
-                        <strong className="font-mono text-slate-800">{m.competencia}</strong>
-                      </span>
-                      <span>
-                        Valor executado:{' '}
-                        <strong className="font-mono text-emerald-700">
-                          {formatCurrencyBR(m.valor)}
-                        </strong>
-                      </span>
-                      {av && (
-                        <>
-                          {av.mediaAnterior !== null && (
-                            <span>
-                              MA:{' '}
-                              <strong className="font-mono text-slate-800">
-                                {formatNumberBR(av.mediaAnterior)}
-                              </strong>
-                            </span>
-                          )}
-                          <span>
-                            NMA:{' '}
-                            <strong className="font-mono text-[#004A8F]">
-                              {formatNumberBR(av.nma)}
-                            </strong>
-                          </span>
-                          <span>
-                            MAA:{' '}
-                            <strong className="font-mono text-emerald-700">
-                              {formatNumberBR(av.maa)}
-                            </strong>
-                          </span>
-                        </>
-                      )}
+                    <div className="text-xs text-slate-500">
+                      {contrato ? `${contrato.contratada} · ` : ''}
+                      Período: {formatDateBR(medicao.dataInicio)} a {formatDateBR(medicao.dataFim)}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {av && (
+                  <div className="flex flex-wrap items-center gap-4 shrink-0">
+                    <div className="text-right font-mono tabular-nums text-xs">
+                      <div className="text-slate-700 font-semibold">
+                        NMA {formatNumberBR(resumo.nma, 2)} · MAA {formatNumberBR(resumo.maa, 2)}
+                      </div>
+                      <div className="text-slate-500">
+                        Fator {formatNumberBR(resumo.fatorPagamento, 2)} · Apurado:{' '}
+                        {formatCurrencyBR(resumo.valorApurado)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setMedicaoParaExcluir(m)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 bg-white border border-red-300 rounded-md hover:bg-red-50"
-                        title="Excluir avaliação salva"
+                        onClick={() => setMedicaoEditandoId(medicao.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Excluir</span>
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Editar</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setMedicaoEditandoId(m.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>{av ? 'Editar Avaliação' : 'Preencher Avaliação'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={gerandoPdfId === m.id}
-                      onClick={() => void handleGerarPdf(m, ctr)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50"
-                    >
-                      <FileDown className="w-3.5 h-3.5" />
-                      <span>
-                        {gerandoPdfId === m.id ? 'Gerando PDF...' : 'Gerar Avaliação (PDF)'}
-                      </span>
-                    </button>
+
+                      {contrato && (
+                        <button
+                          type="button"
+                          disabled={gerandoPdfId === medicao.id}
+                          onClick={() => void handleGerarPdf(medicao, contrato)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          <span>{gerandoPdfId === medicao.id ? 'Gerando...' : 'PDF'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setMedicaoParaExcluir(medicao)}
+                        className="p-1.5 text-slate-400 hover:text-red-600 rounded-md"
+                        aria-label="Excluir avaliação de desempenho"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -386,9 +321,7 @@ export default function AvaliacoesDesempenhoPage() {
         title="Excluir Avaliação de Desempenho"
         description={
           medicaoParaExcluir
-            ? `Tem certeza que deseja excluir os dados da Avaliação de Desempenho nº ${medicaoParaExcluir.numero
-                .toString()
-                .padStart(2, '0')}?`
+            ? `Deseja remover a avaliação de desempenho vinculada ao Boletim de Medição nº ${medicaoParaExcluir.numero} (${medicaoParaExcluir.competencia})?`
             : ''
         }
         confirmLabel="Excluir Avaliação"
@@ -396,6 +329,7 @@ export default function AvaliacoesDesempenhoPage() {
         onConfirm={async () => {
           if (medicaoParaExcluir) {
             await deleteAvaliacaoDesempenho(medicaoParaExcluir.id);
+            pushToast('success', 'Avaliação de desempenho removida.');
           }
           setMedicaoParaExcluir(null);
         }}
