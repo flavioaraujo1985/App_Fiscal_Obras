@@ -1,10 +1,18 @@
 import { Check, Edit3, Plus, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import SeletorUsuariosVinculados, {
+  type OpcaoUsuarioContrato,
+} from '../../components/SeletorUsuariosVinculados';
 import StatusTag from '../../components/StatusTag';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { Contrato, Garantia, TipoGarantia } from '../../types';
-import { calcularDiasRestantes, formatCurrencyBR, formatDateBR, vigenciaColor } from '../../utils/engineering';
+import {
+  calcularDiasRestantes,
+  formatCurrencyBR,
+  formatDateBR,
+  vigenciaColor,
+} from '../../utils/engineering';
 
 export default function GarantiasTab({ contrato }: { contrato: Contrato }) {
   const { db, addGarantia, updateGarantia, deleteGarantia } = useFiscalStore();
@@ -16,6 +24,9 @@ export default function GarantiasTab({ contrato }: { contrato: Contrato }) {
   const [valor, setValor] = useState(String(Math.round(contrato.valorAtual * 0.05)));
   const [inicio, setInicio] = useState('2026-11-21');
   const [fim, setFim] = useState('2027-11-21');
+  const [usuarioGarantiaId, setUsuarioGarantiaId] = useState('');
+  const [usuarioGarantiaSelecionado, setUsuarioGarantiaSelecionado] =
+    useState<OpcaoUsuarioContrato | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [eTipo, setETipo] = useState<TipoGarantia>('SEGURO');
@@ -25,6 +36,15 @@ export default function GarantiasTab({ contrato }: { contrato: Contrato }) {
   const [eInicio, setEInicio] = useState('');
   const [eFim, setEFim] = useState('');
   const [garantiaToDelete, setGarantiaToDelete] = useState<Garantia | null>(null);
+
+  const detalhesUsuarioSelecionado = useMemo(() => {
+    if (!usuarioGarantiaSelecionado) return null;
+    return {
+      nome: usuarioGarantiaSelecionado.usuario.nomeCompleto,
+      cargo: usuarioGarantiaSelecionado.usuario.cargo || '',
+      registro: usuarioGarantiaSelecionado.usuario.registroProfissional || '',
+    };
+  }, [usuarioGarantiaSelecionado]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,6 +213,28 @@ export default function GarantiasTab({ contrato }: { contrato: Contrato }) {
 
       <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
         <h3 className="text-sm font-semibold text-slate-900">Registrar Garantia Contratual</h3>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-2">
+          <SeletorUsuariosVinculados
+            contratoId={contrato.id}
+            valorSelecionado={usuarioGarantiaId}
+            rotulo="Usuário cadastrado / vinculado envolvido"
+            onSelecionarUsuario={(op) => {
+              setUsuarioGarantiaId(op ? op.usuario.id : '');
+              setUsuarioGarantiaSelecionado(op);
+            }}
+          />
+          {detalhesUsuarioSelecionado && (
+            <div className="text-xs text-slate-600">
+              Usuário: <strong>{detalhesUsuarioSelecionado.nome}</strong>
+              {detalhesUsuarioSelecionado.cargo ? ` · Cargo: ${detalhesUsuarioSelecionado.cargo}` : ''}
+              {detalhesUsuarioSelecionado.registro
+                ? ` · Registro Profissional: ${detalhesUsuarioSelecionado.registro}`
+                : ' · Registro Profissional não informado'}
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">Modalidade</label>
