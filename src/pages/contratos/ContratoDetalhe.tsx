@@ -19,6 +19,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import ImportPlanilhaModal from '../../components/ImportPlanilhaModal';
+import SeletorUsuariosVinculados, {
+  type OpcaoUsuarioContrato,
+} from '../../components/SeletorUsuariosVinculados';
 import StatCard from '../../components/StatCard';
 import StatusTag from '../../components/StatusTag';
 import { contratoService } from '../../services/contrato.service';
@@ -153,6 +156,11 @@ export default function ContratoDetalhe() {
   const [confirmExcluirOpen, setConfirmExcluirOpen] = useState(false);
   const [importPlanilhaOpen, setImportPlanilhaOpen] = useState(false);
 
+  const [usuarioResponsavelId, setUsuarioResponsavelId] = useState('');
+  const [usuarioResponsavelSelecionado, setUsuarioResponsavelSelecionado] =
+    useState<OpcaoUsuarioContrato | null>(null);
+  const [usuarioEdicaoContratoId, setUsuarioEdicaoContratoId] = useState('');
+
   const [editContratoOpen, setEditContratoOpen] = useState(false);
   const [ecNumero, setEcNumero] = useState('');
   const [ecProcesso, setEcProcesso] = useState('');
@@ -171,7 +179,6 @@ export default function ContratoDetalhe() {
   const [ecLat, setEcLat] = useState('');
   const [ecLng, setEcLng] = useState('');
 
-  // Estado local de Paralisação e Reinício por contrato (persiste no localStorage como apoio simples)
   const [registrosPorContrato, setRegistrosPorContrato] = useState<
     Record<string, RegistroParalisacao[]>
   >(() => {
@@ -260,6 +267,21 @@ export default function ContratoDetalhe() {
   const validacaoEdicaoVigencia = validarVigenciaAteCincoAnos(ecDataInicio, ecDataFim);
   const prazoExecucaoAtual = (contrato as unknown as { prazoExecucaoDias?: number })
     .prazoExecucaoDias;
+
+  const aplicarResponsavelRapido = async (papel: 'FISCAL' | 'GESTOR') => {
+    if (!usuarioResponsavelSelecionado) {
+      pushToast('error', 'Selecione um usuário na lista suspensa primeiro.');
+      return;
+    }
+    const nome = usuarioResponsavelSelecionado.usuario.nomeCompleto;
+    if (papel === 'FISCAL') {
+      await updateContrato(contrato.id, { fiscal: nome });
+      pushToast('success', `${nome} definido como Fiscal do Contrato.`);
+    } else {
+      await updateContrato(contrato.id, { gestor: nome });
+      pushToast('success', `${nome} definido como Gestor do Contrato.`);
+    }
+  };
 
   const salvarListaEventos = (novaLista: RegistroParalisacao[]) => {
     const ordenada = ordenarEventosCronologicamente(novaLista);
@@ -489,6 +511,7 @@ export default function ContratoDetalhe() {
   };
 
   const openEditContrato = () => {
+    setUsuarioEdicaoContratoId('');
     setEcNumero(contrato.numero);
     setEcProcesso(contrato.processo);
     setEcObjeto(contrato.objeto);
@@ -724,6 +747,34 @@ export default function ContratoDetalhe() {
                   <div className="font-mono text-slate-900 mt-0.5">
                     {contrato.latitude}, {contrato.longitude}
                   </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 space-y-2.5 no-print">
+                <SeletorUsuariosVinculados
+                  contratoId={contrato.id}
+                  valorSelecionado={usuarioResponsavelId}
+                  rotulo="Atribuir responsável a partir dos usuários cadastrados / vinculados"
+                  onSelecionarUsuario={(op) => {
+                    setUsuarioResponsavelId(op ? op.usuario.id : '');
+                    setUsuarioResponsavelSelecionado(op);
+                  }}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void aplicarResponsavelRapido('FISCAL')}
+                    className="px-3 py-1.5 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
+                  >
+                    Definir como Fiscal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void aplicarResponsavelRapido('GESTOR')}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                  >
+                    Definir como Gestor
+                  </button>
                 </div>
               </div>
             </div>
@@ -1468,6 +1519,24 @@ export default function ContratoDetalhe() {
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
                   />
                 </div>
+
+                <div className="sm:col-span-2 bg-slate-50 border border-slate-200 rounded-md p-3 space-y-2">
+                  <SeletorUsuariosVinculados
+                    contratoId={contrato.id}
+                    valorSelecionado={usuarioEdicaoContratoId}
+                    rotulo="Preencher a partir de usuário cadastrado / vinculado"
+                    onSelecionarUsuario={(op) => {
+                      setUsuarioEdicaoContratoId(op ? op.usuario.id : '');
+                      if (!op) return;
+                      if (op.papelContrato === 'Gestor do Contrato') {
+                        setEcGestor(op.usuario.nomeCompleto);
+                      } else {
+                        setEcFiscal(op.usuario.nomeCompleto);
+                      }
+                    }}
+                  />
+                </div>
+
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">Fiscal *</label>
                   <input
