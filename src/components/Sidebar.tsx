@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   NotebookPen,
   Settings,
+  Users,
   X,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
@@ -49,6 +50,7 @@ const NAV_GROUPS = [
     title: 'Governança',
     items: [
       { label: 'Relatórios', path: '/relatorios', icon: FileBarChart2 },
+      { label: 'Usuários', path: '/usuarios', icon: Users },
       { label: 'Configurações', path: '/configuracoes', icon: Settings },
     ],
   },
