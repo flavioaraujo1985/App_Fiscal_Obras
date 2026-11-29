@@ -59,6 +59,7 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
   const [registroProfissional, setRegistroProfissional] = useState('');
   const [matricula, setMatricula] = useState('');
   const [lotacao, setLotacao] = useState('');
+  const [portaria, setPortaria] = useState('');
   const [ativo, setAtivo] = useState(true);
   const [usuarioParaExcluir, setUsuarioParaExcluir] = useState<PerfilUsuario | null>(null);
 
@@ -94,6 +95,7 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
     setRegistroProfissional('');
     setMatricula('');
     setLotacao('');
+    setPortaria('');
     setAtivo(true);
   };
 
@@ -106,6 +108,7 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
     setRegistroProfissional(u.registroProfissional ?? '');
     setMatricula(u.matricula ?? '');
     setLotacao(u.lotacao ?? '');
+    setPortaria(u.portaria ?? '');
     setAtivo(u.ativo);
   };
 
@@ -120,6 +123,7 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
       registroProfissional,
       matricula,
       lotacao,
+      portaria: portaria.trim() || undefined,
       ativo,
     });
 
@@ -131,6 +135,9 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
     setPerfis(res.lista);
     if (!editandoId && res.perfil) {
       setUsuarioIdVinculo(res.perfil.id);
+      if (res.perfil.portaria) {
+        setPortariaDesignacao(res.perfil.portaria);
+      }
     }
     pushToast(
       'success',
@@ -244,7 +251,8 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
         u.email.toLowerCase().includes(termo) ||
         (u.cargo ?? '').toLowerCase().includes(termo) ||
         (u.matricula ?? '').toLowerCase().includes(termo) ||
-        (u.lotacao ?? '').toLowerCase().includes(termo)
+        (u.lotacao ?? '').toLowerCase().includes(termo) ||
+        (u.portaria ?? '').toLowerCase().includes(termo)
       );
     });
   }, [perfis, busca, filtroPerfil, filtroStatus]);
@@ -401,7 +409,19 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
             />
           </div>
 
-          <div className="flex items-end pb-1">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Portaria / Designação
+            </label>
+            <input
+              value={portaria}
+              onChange={(e) => setPortaria(e.target.value)}
+              placeholder="Ex.: Portaria nº 045/2026"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+
+          <div className="flex items-end pb-1 sm:col-span-3">
             <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -507,6 +527,7 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
                     {u.registroProfissional ? ` · ${u.registroProfissional}` : ''}
                     {u.matricula ? ` · Mat. ${u.matricula}` : ''}
                     {u.lotacao ? ` · ${u.lotacao}` : ''}
+                    {u.portaria ? ` · ${u.portaria}` : ''}
                   </div>
                 </div>
 
@@ -568,7 +589,14 @@ export default function UsuariosTab({ contratoFixoId }: UsuariosTabProps) {
             <select
               required
               value={usuarioIdVinculo}
-              onChange={(e) => setUsuarioIdVinculo(e.target.value)}
+              onChange={(e) => {
+                const novoId = e.target.value;
+                setUsuarioIdVinculo(novoId);
+                const perfilSelecionado = mapaUsuarios.get(novoId);
+                if (perfilSelecionado?.portaria && !portariaDesignacao.trim()) {
+                  setPortariaDesignacao(perfilSelecionado.portaria);
+                }
+              }}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
             >
               <option value="">Selecione um usuário...</option>
