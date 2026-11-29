@@ -25,6 +25,29 @@ interface Props {
   contrato: Contrato;
 }
 
+interface UsuarioCandidatoAvaliador {
+  id: string;
+  nomeCompleto: string;
+  cargo: string;
+  registroProfissional: string;
+  matricula: string;
+  portaria: string;
+  papelContrato: string;
+  vinculado: boolean;
+}
+
+function extrairCampoTexto(obj: unknown, chaves: string[]): string {
+  if (!obj || typeof obj !== 'object') return '';
+  const record = obj as Record<string, unknown>;
+  for (const chave of chaves) {
+    const val = record[chave];
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim();
+    }
+  }
+  return '';
+}
+
 function buildDefaultAvaliadores(
   contrato: Contrato,
   creaFiscal: string,
@@ -102,6 +125,62 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
     return anteriores[0];
   }, [db.medicoes, contrato.id, medicao.numero]);
 
+  const usuariosDisponiveis = useMemo<UsuarioCandidatoAvaliador[]>(() => {
+    const dbRecord = db as unknown as Record<string, unknown>;
+    const usuariosRaw = Array.isArray(dbRecord.usuarios) ? dbRecord.usuarios : [];
+    const vinculosRaw = Array.isArray(dbRecord.vinculosContrato)
+      ? dbRecord.vinculosContrato
+      : Array.isArray(dbRecord.vinculos)
+      ? dbRecord.vinculos
+      : [];
+
+    const vinculosDoContrato = vinculosRaw.filter(
+      (v) => extrairCampoTexto(v, ['contratoId', 'contrato_id']) === contrato.id
+    );
+    const idsVinculados = new Set(
+      vinculosDoContrato.map((v) => extrairCampoTexto(v, ['usuarioId', 'usuario_id']))
+    );
+
+    const lista = usuariosRaw
+      .map((u, idx) => {
+        const id = extrairCampoTexto(u, ['id']) || `usr-${idx}`;
+        const nomeCompleto = extrairCampoTexto(u, ['nomeCompleto', 'nome_completo', 'nome']);
+        if (!nomeCompleto) return null;
+
+        const vinculo = vinculosDoContrato.find(
+          (v) => extrairCampoTexto(v, ['usuarioId', 'usuario_id']) === id
+        );
+
+        return {
+          id,
+          nomeCompleto,
+          cargo: extrairCampoTexto(u, ['cargo', 'funcao', 'especialidade']),
+          registroProfissional: extrairCampoTexto(u, [
+            'registroProfissional',
+            'registro_profissional',
+            'crea',
+            'crt',
+            'registro',
+          ]),
+          matricula:
+            extrairCampoTexto(u, ['matricula', 'matriculaFuncional', 'matricula_funcional']) ||
+            extrairCampoTexto(vinculo, ['matricula']),
+          portaria:
+            extrairCampoTexto(vinculo, ['portaria', 'numeroPortaria', 'numero_portaria']) ||
+            extrairCampoTexto(u, ['portaria', 'numeroPortaria', 'numero_portaria']),
+          papelContrato: extrairCampoTexto(vinculo, ['papel', 'perfil', 'funcao']),
+          vinculado: idsVinculados.has(id),
+        };
+      })
+      .filter((item): item is UsuarioCandidatoAvaliador => Boolean(item));
+
+    const filtrados = lista.some((u) => u.vinculado)
+      ? lista.filter((u) => u.vinculado)
+      : lista;
+
+    return filtrados.sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-BR'));
+  }, [db, contrato.id]);
+
   const [diretoria, setDiretoria] = useState('');
   const [regional, setRegional] = useState('');
   const [gerencia, setGerencia] = useState('');
@@ -119,6 +198,9 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
   const [observacoes, setObservacoes] = useState<string>('');
   const [avaliadores, setAvaliadores] = useState<AvaliadorDesempenho[]>(() =>
     buildDefaultAvaliadores(contrato, db.configuracoes.creaFiscal)
+  );
+  const [modoManualPorAvaliador, setModoManualPorAvaliador] = useState<Record<number, boolean>>(
+    {}
   );
   const [salvando, setSalvando] = useState(false);
   const [gerandoPdf, setGerandoPdf] = useState(false);
@@ -175,6 +257,7 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
         buildDefaultAvaliadores(contrato, db.configuracoes.creaFiscal, prev?.avaliadores)
       );
     }
+    setModoManualPorAvaliador({});
   }, [medicao.id, medicao.avaliacaoDesempenho, avaliacaoAnteriorMedicao, contrato, db.configuracoes.creaFiscal, db.configuracoes.secretaria]);
 
   const mediaAnteriorParsed = useMemo<number | null>(() => {
@@ -256,6 +339,42 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
   ) => {
     setAvaliadores((prev) =>
       prev.map((av, i) => (i === idx ? { ...av, [field]: value } : av))
+    );
+  };
+
+  const handleSelecionarUsuarioAvaliador = (idx: number, nomeEscolhido: string) => {
+    if (!nomeEscolhido) {
+      setAvaliadores((prev) =>
+        prev.map((av, i) => (i === idx ? { ...av, nome: '' } : av))
+      );
+      return;
+    }
+
+    const candidato = usuariosDisponiveis.find((u) => u.nomeCompleto === nomeEscolhido);
+    if (!candidato) {
+      updateAvaliador(idx, 'nome', nomeEscolhido);
+      return;
+    }
+
+    const partesCargoRegistro: string[] = [];
+    if (candidato.cargo) partesCargoRegistro.push(candidato.cargo);
+    if (candidato.registroProfissional) partesCargoRegistro.push(candidato.registroProfissional);
+
+    const cargoRegistroPreenchido =
+      partesCargoRegistro.join(' · ') ||
+      (idx === 2 ? 'Gestor do Contrato' : 'Fiscal do Contrato');
+
+    setAvaliadores((prev) =>
+      prev.map((av, i) => {
+        if (i !== idx) return av;
+        return {
+          ...av,
+          nome: candidato.nomeCompleto,
+          cargoRegistro: cargoRegistroPreenchido,
+          matricula: candidato.matricula || av.matricula,
+          portaria: candidato.portaria || av.portaria,
+        };
+      })
     );
   };
 
@@ -940,65 +1059,108 @@ export default function AvaliacaoDesempenhoTab({ medicao, contrato }: Props) {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {avaliadores.map((av, idx) => (
-            <div
-              key={av.papel}
-              className="border border-slate-200 rounded-lg p-3.5 bg-slate-50/70 space-y-2.5"
-            >
-              <div className="text-xs font-bold text-[#1B365D] border-b border-slate-200 pb-1.5">
-                {av.papel}
-              </div>
+          {avaliadores.map((av, idx) => {
+            const usarInputManual =
+              Boolean(modoManualPorAvaliador[idx]) ||
+              usuariosDisponiveis.length === 0 ||
+              (av.nome.trim() !== '' &&
+                !usuariosDisponiveis.some((u) => u.nomeCompleto === av.nome.trim()));
 
-              <div className="space-y-2 no-print">
-                <input
-                  value={av.nome}
-                  onChange={(e) => updateAvaliador(idx, 'nome', e.target.value)}
-                  placeholder="Nome completo"
-                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
-                />
-                <input
-                  value={av.cargoRegistro}
-                  onChange={(e) => updateAvaliador(idx, 'cargoRegistro', e.target.value)}
-                  placeholder="Cargo / Registro (Ex.: Eng. Civil · CREA / CRT)"
-                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    value={av.matricula}
-                    onChange={(e) => updateAvaliador(idx, 'matricula', e.target.value)}
-                    placeholder="Matrícula"
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
-                  />
-                  <input
-                    value={av.portaria}
-                    onChange={(e) => updateAvaliador(idx, 'portaria', e.target.value)}
-                    placeholder="Portaria"
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
-                  />
+            return (
+              <div
+                key={av.papel}
+                className="border border-slate-200 rounded-lg p-3.5 bg-slate-50/70 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+                  <span className="text-xs font-bold text-[#1B365D]">{av.papel}</span>
+                  {usuariosDisponiveis.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModoManualPorAvaliador((prev) => ({
+                          ...prev,
+                          [idx]: !usarInputManual,
+                        }))
+                      }
+                      className="text-[11px] font-medium text-[#004A8F] hover:underline no-print"
+                    >
+                      {usarInputManual ? 'Lista suspensa' : 'Digitar'}
+                    </button>
+                  )}
                 </div>
-              </div>
 
-              {/* Pen-signature box preview */}
-              <div className="bg-white border border-slate-200 rounded p-3 pt-8 text-center">
-                <div className="border-t border-slate-400 pt-1.5">
-                  <div className="text-xs font-bold italic text-slate-900">
-                    {av.nome.trim() || '________________________________'}
+                <div className="space-y-2 no-print">
+                  {usarInputManual ? (
+                    <input
+                      value={av.nome}
+                      onChange={(e) => updateAvaliador(idx, 'nome', e.target.value)}
+                      placeholder="Nome completo"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                    />
+                  ) : (
+                    <select
+                      value={av.nome}
+                      onChange={(e) => handleSelecionarUsuarioAvaliador(idx, e.target.value)}
+                      aria-label={`${av.papel} - Nome completo`}
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded text-slate-900"
+                    >
+                      <option value="">Selecione o avaliador...</option>
+                      {usuariosDisponiveis.map((u) => (
+                        <option key={u.id} value={u.nomeCompleto}>
+                          {u.nomeCompleto}
+                          {u.papelContrato
+                            ? ` (${u.papelContrato})`
+                            : u.cargo
+                            ? ` (${u.cargo})`
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    value={av.cargoRegistro}
+                    onChange={(e) => updateAvaliador(idx, 'cargoRegistro', e.target.value)}
+                    placeholder="Cargo / Registro (Ex.: Eng. Civil · CREA / CRT)"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={av.matricula}
+                      onChange={(e) => updateAvaliador(idx, 'matricula', e.target.value)}
+                      placeholder="Matrícula"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                    />
+                    <input
+                      value={av.portaria}
+                      onChange={(e) => updateAvaliador(idx, 'portaria', e.target.value)}
+                      placeholder="Portaria"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                    />
                   </div>
-                  <div className="text-[11px] text-slate-600">
-                    {av.cargoRegistro.trim() || 'Cargo / Registro'}
-                  </div>
-                  {av.matricula.trim() && (
-                    <div className="text-[10px] text-slate-500">
-                      Matrícula {av.matricula}
+                </div>
+
+                {/* Pen-signature box preview */}
+                <div className="bg-white border border-slate-200 rounded p-3 pt-8 text-center">
+                  <div className="border-t border-slate-400 pt-1.5">
+                    <div className="text-xs font-bold italic text-slate-900">
+                      {av.nome.trim() || '________________________________'}
                     </div>
-                  )}
-                  {av.portaria.trim() && (
-                    <div className="text-[10px] text-slate-500">{av.portaria}</div>
-                  )}
+                    <div className="text-[11px] text-slate-600">
+                      {av.cargoRegistro.trim() || 'Cargo / Registro'}
+                    </div>
+                    {av.matricula.trim() && (
+                      <div className="text-[10px] text-slate-500">
+                        Matrícula {av.matricula}
+                      </div>
+                    )}
+                    {av.portaria.trim() && (
+                      <div className="text-[10px] text-slate-500">{av.portaria}</div>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
