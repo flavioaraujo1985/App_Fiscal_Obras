@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import AssinaturasPanel from '../../components/AssinaturasPanel';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import ImportPlanilhaModal from '../../components/ImportPlanilhaModal';
 import SeletorUsuariosVinculados, {
@@ -27,7 +26,6 @@ import StatusTag from '../../components/StatusTag';
 import { contratoService } from '../../services/contrato.service';
 import { deviceStorage } from '../../services/deviceStorage';
 import { gerarPdfFichaContrato } from '../../services/pdfGenerator';
-import { listarPerfisUsuario } from '../../services/usuariosStorage';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { ChecklistContrato, ContratoStatus, ItemContrato } from '../../types';
 import {
@@ -59,8 +57,7 @@ type TabKey =
   | 'PARALISACOES'
   | 'ADITIVOS'
   | 'GARANTIAS'
-  | 'CRONOGRAMA'
-  | 'RELATORIOS';
+  | 'CRONOGRAMA';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'DADOS_GERAIS', label: 'Dados Gerais' },
@@ -70,7 +67,6 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'ADITIVOS', label: 'Aditivos' },
   { key: 'GARANTIAS', label: 'Garantias' },
   { key: 'CRONOGRAMA', label: 'Cronograma' },
-  { key: 'RELATORIOS', label: 'Relatórios' },
 ];
 
 const CHECKLIST_FIELDS: Array<{ key: keyof ChecklistContrato; label: string }> = [
@@ -145,8 +141,6 @@ export default function ContratoDetalhe() {
     importPlanilhaContrato,
     updateContrato,
     deleteContrato,
-    addAssinaturaEntidade,
-    removeAssinaturaEntidade,
     pushToast,
   } = useFiscalStore();
   const [tab, setTab] = useState<TabKey>('DADOS_GERAIS');
@@ -157,9 +151,6 @@ export default function ContratoDetalhe() {
   const [usuarioResponsavelSelecionado, setUsuarioResponsavelSelecionado] =
     useState<OpcaoUsuarioContrato | null>(null);
   const [usuarioEdicaoContratoId, setUsuarioEdicaoContratoId] = useState('');
-  const [usuarioAssinaturaId, setUsuarioAssinaturaId] = useState('');
-  const [usuarioAssinaturaSelecionado, setUsuarioAssinaturaSelecionado] =
-    useState<OpcaoUsuarioContrato | null>(null);
 
   const [editContratoOpen, setEditContratoOpen] = useState(false);
   const [ecNumero, setEcNumero] = useState('');
@@ -249,22 +240,6 @@ export default function ContratoDetalhe() {
   const itensContrato = db.itensContrato.filter((i) => i.contratoId === contrato.id);
   const etapasContrato = db.etapasCronograma.filter((e) => e.contratoId === contrato.id);
   const progressoFisico = contratoService.calcularProgressoFisico(etapasContrato);
-
-  const perfisCadastrados = useMemo(() => listarPerfisUsuario(), []);
-  const fiscalCadastrado = useMemo(
-    () =>
-      perfisCadastrados.find(
-        (u) => u.nomeCompleto.trim().toLowerCase() === contrato.fiscal.trim().toLowerCase()
-      ),
-    [perfisCadastrados, contrato.fiscal]
-  );
-  const gestorCadastrado = useMemo(
-    () =>
-      perfisCadastrados.find(
-        (u) => u.nomeCompleto.trim().toLowerCase() === contrato.gestor.trim().toLowerCase()
-      ),
-    [perfisCadastrados, contrato.gestor]
-  );
 
   const eventosContrato = useMemo(
     () => ordenarEventosCronologicamente(registrosPorContrato[contrato.id] ?? []),
@@ -600,57 +575,6 @@ export default function ContratoDetalhe() {
     });
     setEditingItemId(null);
   };
-
-  const presetsAssinatura = useMemo(() => {
-    const lista: Array<{
-      label: string;
-      nome: string;
-      cargo?: string;
-      registro?: string;
-    }> = [
-      {
-        label: 'Fiscal',
-        nome: contrato.fiscal,
-        cargo: fiscalCadastrado?.cargo || 'Fiscal do Contrato',
-        registro: fiscalCadastrado?.registroProfissional || '',
-      },
-      {
-        label: 'Gestor',
-        nome: contrato.gestor,
-        cargo: gestorCadastrado?.cargo || 'Gestor do Contrato',
-        registro: gestorCadastrado?.registroProfissional || '',
-      },
-    ];
-
-    if (usuarioAssinaturaSelecionado) {
-      lista.unshift({
-        label: 'Usuário Cadastrado',
-        nome: usuarioAssinaturaSelecionado.usuario.nomeCompleto,
-        cargo:
-          usuarioAssinaturaSelecionado.usuario.cargo ||
-          usuarioAssinaturaSelecionado.papelContrato ||
-          'Responsável Técnico',
-        registro: usuarioAssinaturaSelecionado.usuario.registroProfissional || '',
-      });
-    }
-
-    lista.push({
-      label: 'Contratada',
-      nome: contrato.contratada,
-      cargo: 'Representante da Contratada',
-      registro: contrato.cnpj,
-    });
-
-    return lista;
-  }, [
-    contrato.fiscal,
-    contrato.gestor,
-    contrato.contratada,
-    contrato.cnpj,
-    fiscalCadastrado,
-    gestorCadastrado,
-    usuarioAssinaturaSelecionado,
-  ]);
 
   return (
     <div className="space-y-6">
@@ -1280,74 +1204,6 @@ export default function ContratoDetalhe() {
       {tab === 'ADITIVOS' && <AditivosTab contrato={contrato} />}
       {tab === 'GARANTIAS' && <GarantiasTab contrato={contrato} />}
       {tab === 'CRONOGRAMA' && <CronogramaTab contrato={contrato} />}
-
-      {tab === 'RELATORIOS' && (
-        <div className="space-y-6">
-          <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
-            <h3 className="text-base font-semibold text-slate-900">
-              Resumo Gerencial do Contrato {contrato.numero}
-            </h3>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Contrato firmado com <strong>{contrato.contratada}</strong> (CNPJ {contrato.cnpj}), com
-              valor atualizado de <strong>{formatCurrencyBR(saldoInfo.valorAtual)}</strong>, execução
-              acumulada de <strong>{formatCurrencyBR(saldoInfo.executado)}</strong> (
-              {saldoInfo.percentual.toFixed(1)}%) e saldo contratual de{' '}
-              <strong>{formatCurrencyBR(saldoInfo.saldo)}</strong>. Fiscal designado:{' '}
-              <strong>{contrato.fiscal}</strong>.
-            </p>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={async () => {
-                  await gerarPdfFichaContrato({
-                    contrato,
-                    aditivos: db.aditivos.filter((a) => a.contratoId === contrato.id),
-                    garantias: db.garantias.filter((g) => g.contratoId === contrato.id),
-                    medicoes: medicoesContrato,
-                    ncs: ncsContrato,
-                    config: db.configuracoes,
-                    prazoExecucaoDias: prazoExecucaoAtual,
-                    paralisacoes: eventosContrato,
-                  });
-                  pushToast('success', 'Relatório do contrato exportado em PDF e salvo no dispositivo.');
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] whitespace-nowrap shrink-0"
-              >
-                <FileDown className="w-3.5 h-3.5" />
-                <span>Baixar Relatório em PDF</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/relatorios')}
-                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-              >
-                Central de Relatórios
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-lg p-4 no-print">
-            <SeletorUsuariosVinculados
-              contratoId={contrato.id}
-              valorSelecionado={usuarioAssinaturaId}
-              rotulo="Carregar nome, cargo e registro profissional do usuário cadastrado para assinatura"
-              onSelecionarUsuario={(op) => {
-                setUsuarioAssinaturaId(op ? op.usuario.id : '');
-                setUsuarioAssinaturaSelecionado(op);
-              }}
-            />
-          </div>
-
-          <AssinaturasPanel
-            titulo="Campos de Assinatura Física da Ficha do Contrato"
-            documentoRef={`CONTRATO-${contrato.numero}`}
-            assinaturas={contrato.assinaturas ?? []}
-            presets={presetsAssinatura}
-            onAdd={(sig) => addAssinaturaEntidade('CONTRATO', contrato.id, sig)}
-            onRemove={(sigId) => removeAssinaturaEntidade('CONTRATO', contrato.id, sigId)}
-          />
-        </div>
-      )}
 
       <ConfirmDialog
         open={confirmExcluirOpen}
