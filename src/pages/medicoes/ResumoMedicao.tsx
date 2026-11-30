@@ -1,4 +1,4 @@
-import { CheckCircle2, FileDown, Send, UserCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, FileDown, Plus, Send, UserCheck, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
@@ -33,6 +33,11 @@ interface VinculoContratoStorage {
   ativo?: boolean;
 }
 
+type MedicaoComNotasExtras = Medicao & {
+  notasFiscaisExtras?: string[];
+  notasFiscais?: string[];
+};
+
 function lerArrayStorage<T>(chave: string): T[] {
   try {
     const raw = localStorage.getItem(chave);
@@ -42,6 +47,19 @@ function lerArrayStorage<T>(chave: string): T[] {
   } catch {
     return [];
   }
+}
+
+function parseNotasTexto(raw?: string | string[]): string[] {
+  if (!raw) return [];
+  const lista = Array.isArray(raw) ? raw : [raw];
+  return Array.from(
+    new Set(
+      lista
+        .flatMap((item) => String(item).split(/[,;\n]+/))
+        .map((n) => n.trim())
+        .filter(Boolean)
+    )
+  );
 }
 
 function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
@@ -71,6 +89,7 @@ export default function ResumoMedicao({
   const navigate = useNavigate();
   const {
     db,
+    updateMedicao,
     changeStatusMedicao,
     criarProcessoGefispag,
     saveNotaFiscalMedicao,
@@ -79,9 +98,17 @@ export default function ResumoMedicao({
     removeAssinaturaEntidade,
     pushToast,
   } = useFiscalStore();
+
+  const medicaoExt = medicao as MedicaoComNotasExtras;
+  const notasExtrasIniciais = parseNotasTexto(
+    medicaoExt.notasFiscaisExtras ?? medicaoExt.notasFiscais ?? []
+  );
+
   const [notaFiscal, setNotaFiscal] = useState(
     medicao.notaFiscal?.numero ?? 'NF-e 000.419.105'
   );
+  const [notasAdicionais, setNotasAdicionais] = useState<string[]>(notasExtrasIniciais);
+  const [novaNotaInput, setNovaNotaInput] = useState('');
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [puxandoAssinaturas, setPuxandoAssinaturas] = useState(false);
 
@@ -90,6 +117,39 @@ export default function ResumoMedicao({
       setNotaFiscal(medicao.notaFiscal.numero);
     }
   }, [medicao.notaFiscal?.numero]);
+
+  useEffect(() => {
+    setNotasAdicionais(
+      parseNotasTexto(medicaoExt.notasFiscaisExtras ?? medicaoExt.notasFiscais ?? [])
+    );
+  }, [medicao.id, medicaoExt.notasFiscaisExtras, medicaoExt.notasFiscais]);
+
+  const persistirNotasAdicionais = async (atualizadas: string[]) => {
+    setNotasAdicionais(atualizadas);
+    await updateMedicao(
+      medicao.id,
+      {
+        notasFiscaisExtras: atualizadas,
+        notasFiscais: atualizadas,
+      } as Partial<Medicao>,
+      'Lista de notas fiscais da medição atualizada.'
+    );
+  };
+
+  const handleAdicionarNotas = async () => {
+    const adicionadas = parseNotasTexto(novaNotaInput);
+    if (adicionadas.length === 0) return;
+    const atualizadas = Array.from(new Set([...notasAdicionais, ...adicionadas]));
+    setNovaNotaInput('');
+    await persistirNotasAdicionais(atualizadas);
+    pushToast('success', `${adicionadas.length} nota(s) fiscal(is) adicionada(s) ao resumo.`);
+  };
+
+  const handleRemoverNotaAdicional = async (notaAlvo: string) => {
+    const atualizadas = notasAdicionais.filter((n) => n !== notaAlvo);
+    await persistirNotasAdicionais(atualizadas);
+    pushToast('info', `Nota ${notaAlvo} removida.`);
+  };
 
   const ncsContrato = db.naoConformidades.filter((nc) => nc.contratoId === contrato.id);
   const garantiasContrato = db.garantias.filter((g) => g.contratoId === contrato.id);
@@ -107,6 +167,13 @@ export default function ResumoMedicao({
 
   const acumuladoPercent = medicaoService.percentualAcumuladoContrato(contrato, db.medicoes);
   const processoExistente = db.processosGefispag.find((p) => p.medicaoId === medicao.id);
+
+  const todasNotasResumo = Array.from(
+    new Set([
+      ...parseNotasTexto(medicao.notaFiscal?.numero),
+      ...notasAdicionais,
+    ])
+  );
 
   const handleGerarPdf = async () => {
     setGerandoPdf(true);
@@ -128,7 +195,10 @@ export default function ResumoMedicao({
       navigate('/gefispag');
       return;
     }
-    const numeroNf = notaFiscal.trim() || medicao.notaFiscal?.numero || 'NF-e Pendente';
+    const numeroNf =
+      todasNotasResumo.length > 0
+        ? todasNotasResumo.join(', ')
+        : notaFiscal.trim() || medicao.notaFiscal?.numero || 'NF-e Pendente';
     await criarProcessoGefispag(medicao.id, numeroNf, medicao.notaFiscal);
     navigate('/gefispag');
   };
@@ -209,7 +279,7 @@ export default function ResumoMedicao({
             <div className="text-xs text-slate-500 mt-1 font-mono">
               Período: {formatDateBR(medicao.dataInicio)} a {formatDateBR(medicao.dataFim)} ·
               Competência: {medicao.competencia} · Fiscal: {contrato.fiscal}
-              {medicao.notaFiscal?.numero ? ` · NF: ${medicao.notaFiscal.numero}` : ''}
+              {todasNotasResumo.length > 0 ? ` · NFs: ${todasNotasResumo.join(', ')}` : ''}
             </div>
           </div>
 
@@ -273,6 +343,67 @@ export default function ResumoMedicao({
         onSave={(nf) => saveNotaFiscalMedicao(medicao.id, nf)}
         onDelete={() => removeNotaFiscalMedicao(medicao.id)}
       />
+
+      {/* Notas Fiscais Adicionais da Medição */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3 no-print">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Notas Fiscais Adicionais desta Medição
+            </h3>
+            <p className="text-xs text-slate-500">
+              Cadastre outras NFs/faturas/recibos vinculados a este boletim para puxar no ATESTO.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-slate-500">
+            {todasNotasResumo.length} NF(s) no total
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            value={novaNotaInput}
+            onChange={(e) => setNovaNotaInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ',') {
+                e.preventDefault();
+                void handleAdicionarNotas();
+              }
+            }}
+            placeholder="Ex: 45428099, 45428120"
+            className="flex-1 px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
+          />
+          <button
+            type="button"
+            onClick={() => void handleAdicionarNotas()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Adicionar NF</span>
+          </button>
+        </div>
+
+        {notasAdicionais.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {notasAdicionais.map((nf) => (
+              <span
+                key={nf}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono bg-slate-100 text-slate-800 border border-slate-300 rounded-md"
+              >
+                <span>{nf}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleRemoverNotaAdicional(nf)}
+                  className="text-slate-500 hover:text-red-600"
+                  aria-label={`Remover NF ${nf}`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
         <h3 className="text-base font-semibold text-slate-900">
