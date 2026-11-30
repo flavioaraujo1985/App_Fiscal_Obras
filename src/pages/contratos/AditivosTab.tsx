@@ -1,9 +1,6 @@
 import { Check, Edit3, Plus, Trash2, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import ConfirmDialog from '../../components/ConfirmDialog';
-import SeletorUsuariosVinculados, {
-  type OpcaoUsuarioContrato,
-} from '../../components/SeletorUsuariosVinculados';
 import StatusTag from '../../components/StatusTag';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { Aditivo, Contrato, TipoAditivo } from '../../types';
@@ -18,9 +15,6 @@ export default function AditivosTab({ contrato }: { contrato: Contrato }) {
   const [dias, setDias] = useState('0');
   const [dataAssinatura, setDataAssinatura] = useState('2026-11-21');
   const [justificativa, setJustificativa] = useState('');
-  const [usuarioAditivoId, setUsuarioAditivoId] = useState('');
-  const [usuarioAditivoSelecionado, setUsuarioAditivoSelecionado] =
-    useState<OpcaoUsuarioContrato | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [eTipo, setETipo] = useState<TipoAditivo>('VALOR');
@@ -36,29 +30,20 @@ export default function AditivosTab({ contrato }: { contrato: Contrato }) {
   const percentualAcrescimo =
     contrato.valorInicial > 0 ? (totalValor / contrato.valorInicial) * 100 : 0;
 
-  const detalhesUsuarioSelecionado = useMemo(() => {
-    if (!usuarioAditivoSelecionado) return null;
-    return {
-      nome: usuarioAditivoSelecionado.usuario.nomeCompleto,
-      cargo: usuarioAditivoSelecionado.usuario.cargo || '',
-      registro: usuarioAditivoSelecionado.usuario.registroProfissional || '',
-    };
-  }, [usuarioAditivoSelecionado]);
-
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!justificativa.trim()) return;
     await addAditivo({
       contratoId: contrato.id,
       tipo,
-      valor: tipo === 'VALOR' ? Number(valor) || 0 : 0,
-      dias: tipo === 'PRAZO' ? Number(dias) || 0 : 0,
+      valor: tipo === 'VALOR' || tipo === 'MISTO' ? Number(valor) || 0 : 0,
+      dias: tipo === 'PRAZO' || tipo === 'MISTO' ? Number(dias) || 0 : 0,
       dataAssinatura,
       justificativa: justificativa.trim(),
     });
-    setJustificativa('');
     setValor('0');
     setDias('0');
+    setJustificativa('');
   };
 
   const startEdit = (a: Aditivo) => {
@@ -70,12 +55,12 @@ export default function AditivosTab({ contrato }: { contrato: Contrato }) {
     setEJust(a.justificativa);
   };
 
-  const saveEdit = async (id: string) => {
+  const handleSaveEdit = async (id: string) => {
     if (!eJust.trim()) return;
     await updateAditivo(id, {
       tipo: eTipo,
-      valor: eTipo === 'VALOR' ? Number(eValor) || 0 : 0,
-      dias: eTipo === 'PRAZO' ? Number(eDias) || 0 : 0,
+      valor: eTipo === 'VALOR' || eTipo === 'MISTO' ? Number(eValor) || 0 : 0,
+      dias: eTipo === 'PRAZO' || eTipo === 'MISTO' ? Number(eDias) || 0 : 0,
       dataAssinatura: eData,
       justificativa: eJust.trim(),
     });
@@ -84,64 +69,45 @@ export default function AditivosTab({ contrato }: { contrato: Contrato }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Valor Inicial</div>
-          <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {formatCurrencyBR(contrato.valorInicial)}
+          <div className="text-xs text-slate-500">Valor Aditivado Acumulado</div>
+          <div className="text-xl font-bold font-mono text-slate-900 mt-1">
+            {formatCurrencyBR(totalValor)}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Aditivos de Valor</div>
-          <div className="text-lg font-bold font-mono tabular-nums text-[#004A8F] mt-1">
-            {formatCurrencyBR(totalValor)} ({percentualAcrescimo.toFixed(1)}%)
+          <div className="text-xs text-slate-500">% Acréscimo / Supressão</div>
+          <div
+            className={`text-xl font-bold font-mono mt-1 ${
+              percentualAcrescimo > 25 ? 'text-red-600' : 'text-[#004A8F]'
+            }`}
+          >
+            {percentualAcrescimo.toFixed(2)}%
           </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Limite legal obras: 25% (50% reforma)</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs text-slate-500">Valor Atualizado</div>
-          <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
-            {formatCurrencyBR(contrato.valorAtual)}
-          </div>
+          <div className="text-xs text-slate-500">Total de Termos Aditivos</div>
+          <div className="text-xl font-bold font-mono text-slate-900 mt-1">{aditivos.length}</div>
         </div>
       </div>
 
       <form onSubmit={handleAdd} className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-        <h3 className="text-sm font-semibold text-slate-900">Registrar Termo Aditivo</h3>
-
-        <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-2">
-          <SeletorUsuariosVinculados
-            contratoId={contrato.id}
-            valorSelecionado={usuarioAditivoId}
-            rotulo="Usuário cadastrado / vinculado envolvido"
-            onSelecionarUsuario={(op) => {
-              setUsuarioAditivoId(op ? op.usuario.id : '');
-              setUsuarioAditivoSelecionado(op);
-            }}
-          />
-          {detalhesUsuarioSelecionado && (
-            <div className="text-xs text-slate-600">
-              Usuário: <strong>{detalhesUsuarioSelecionado.nome}</strong>
-              {detalhesUsuarioSelecionado.cargo ? ` · Cargo: ${detalhesUsuarioSelecionado.cargo}` : ''}
-              {detalhesUsuarioSelecionado.registro
-                ? ` · Registro Profissional: ${detalhesUsuarioSelecionado.registro}`
-                : ' · Registro Profissional não informado'}
-            </div>
-          )}
-        </div>
-
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Tipo de Aditivo</label>
             <select
               value={tipo}
               onChange={(e) => setTipo(e.target.value as TipoAditivo)}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
             >
-              <option value="VALOR">Aditivo de Valor</option>
-              <option value="PRAZO">Aditivo de Prazo</option>
+              <option value="VALOR">Valor (R$)</option>
+              <option value="PRAZO">Prazo (Dias)</option>
+              <option value="MISTO">Misto (Valor e Prazo)</option>
             </select>
           </div>
-          {tipo === 'VALOR' ? (
+          {(tipo === 'VALOR' || tipo === 'MISTO') && (
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">Valor (R$)</label>
               <input
@@ -152,9 +118,10 @@ export default function AditivosTab({ contrato }: { contrato: Contrato }) {
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
               />
             </div>
-          ) : (
+          )}
+          {(tipo === 'PRAZO' || tipo === 'MISTO') && (
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Dias Prorrogados</label>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Dias de Prazo</label>
               <input
                 type="number"
                 value={dias}
@@ -172,25 +139,28 @@ export default function AditivosTab({ contrato }: { contrato: Contrato }) {
               className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
             />
           </div>
-          <div className="flex items-end">
-            <button
-              type="submit"
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Registrar</span>
-            </button>
-          </div>
         </div>
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-1">Justificativa Técnica</label>
-          <input
-            required
-            value={justificativa}
-            onChange={(e) => setJustificativa(e.target.value)}
-            placeholder="Fundamentação técnica e jurídica do termo aditivo..."
-            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-          />
+
+        <div className="flex flex-col sm:flex-row gap-3 items-end">
+          <div className="flex-1 w-full">
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Justificativa Técnica / Legal
+            </label>
+            <input
+              required
+              value={justificativa}
+              onChange={(e) => setJustificativa(e.target.value)}
+              placeholder="Ex: Adequação de quantitativos de rede coletora em trecho de solo rochoso"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            />
+          </div>
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Registrar Aditivo</span>
+          </button>
         </div>
       </form>
 
@@ -203,85 +173,104 @@ export default function AditivosTab({ contrato }: { contrato: Contrato }) {
           aditivos.map((a) => {
             const isEditing = editingId === a.id;
             return (
-              <div key={a.id} className="p-4 space-y-3">
+              <div key={a.id} className="p-4">
                 {isEditing ? (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Tipo</label>
                       <select
                         value={eTipo}
                         onChange={(e) => setETipo(e.target.value as TipoAditivo)}
-                        className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
+                        className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded"
                       >
-                        <option value="VALOR">Aditivo de Valor</option>
-                        <option value="PRAZO">Aditivo de Prazo</option>
+                        <option value="VALOR">VALOR</option>
+                        <option value="PRAZO">PRAZO</option>
+                        <option value="MISTO">MISTO</option>
                       </select>
-                      {eTipo === 'VALOR' ? (
+                    </div>
+                    {(eTipo === 'VALOR' || eTipo === 'MISTO') && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                          Valor (R$)
+                        </label>
                         <input
                           type="number"
                           step="0.01"
                           value={eValor}
                           onChange={(e) => setEValor(e.target.value)}
-                          placeholder="Valor (R$)"
-                          className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded"
+                          className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded"
                         />
-                      ) : (
+                      </div>
+                    )}
+                    {(eTipo === 'PRAZO' || eTipo === 'MISTO') && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                          Dias
+                        </label>
                         <input
                           type="number"
                           value={eDias}
                           onChange={(e) => setEDias(e.target.value)}
-                          placeholder="Dias"
-                          className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded"
+                          className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded"
                         />
-                      )}
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Data</label>
                       <input
                         type="date"
                         value={eData}
                         onChange={(e) => setEData(e.target.value)}
-                        className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded"
+                        className="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded"
                       />
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => void saveEdit(a.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded hover:bg-emerald-800"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Salvar</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 rounded hover:bg-slate-200"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          <span>Cancelar</span>
-                        </button>
-                      </div>
                     </div>
-                    <input
-                      value={eJust}
-                      onChange={(e) => setEJust(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded"
-                    />
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        Justificativa
+                      </label>
+                      <input
+                        value={eJust}
+                        onChange={(e) => setEJust(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded"
+                      />
+                    </div>
+                    <div className="flex items-center justify-end gap-1.5 sm:col-span-6">
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveEdit(a.id)}
+                        className="p-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100"
+                        aria-label="Salvar aditivo"
+                      >
+                        <Check className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="p-1.5 text-slate-500 bg-slate-50 border border-slate-200 rounded hover:bg-slate-100"
+                        aria-label="Cancelar"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900">
-                          {a.numero}º Termo Aditivo
-                        </span>
-                        <StatusTag label={a.tipo} tone={a.tipo === 'VALOR' ? 'info' : 'warning'} />
+                        <StatusTag label={a.tipo} tone="info" />
                         <span className="text-xs font-mono text-slate-500">
-                          {formatDateBR(a.dataAssinatura)}
+                          Assinado em {formatDateBR(a.dataAssinatura)}
                         </span>
                       </div>
-                      <p className="text-sm text-slate-600 mt-1">{a.justificativa}</p>
+                      <p className="text-sm text-slate-800">{a.justificativa}</p>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
-                      <span className="font-mono tabular-nums text-sm font-semibold text-slate-900">
-                        {a.tipo === 'VALOR' ? formatCurrencyBR(a.valor) : `+${a.dias} dias`}
-                      </span>
+                      <div className="text-right font-mono text-xs">
+                        {a.valor !== 0 && (
+                          <div className="font-bold text-slate-900">{formatCurrencyBR(a.valor)}</div>
+                        )}
+                        {a.dias !== 0 && <div className="text-[#004A8F]">+{a.dias} dias</div>}
+                      </div>
                       <button
                         type="button"
                         onClick={() => startEdit(a)}
@@ -313,7 +302,7 @@ export default function AditivosTab({ contrato }: { contrato: Contrato }) {
         title="Excluir Termo Aditivo"
         description={
           aditivoToDelete
-            ? `Confirma a exclusão do ${aditivoToDelete.numero}º Termo Aditivo (${aditivoToDelete.tipo})? O valor atualizado do contrato será recalculado automaticamente.`
+            ? `Tem certeza que deseja excluir o termo aditivo "${aditivoToDelete.justificativa}"?`
             : ''
         }
         confirmLabel="Excluir Aditivo"
