@@ -1,5 +1,5 @@
 import { ArrowLeft, ClipboardCheck, Edit3, FileDown, HardHat, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import SeletorUsuariosVinculados, {
@@ -19,7 +19,88 @@ import {
 } from '../../utils/engineering';
 import AvaliacaoDesempenhoTab from '../medicoes/AvaliacaoDesempenhoTab';
 
-export default function AvaliacoesDesempenhoPage() {
+interface ErrorBoundaryProps {
+  children: ReactNode;
+  fallbackTitle?: string;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+class AvaliacaoErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'Erro inesperado ao renderizar as avaliações.',
+    };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Erro na página de Avaliações de Desempenho:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="bg-white border border-red-200 rounded-lg p-6 space-y-3">
+          <div className="text-sm font-bold text-red-800">
+            {this.props.fallbackTitle || 'Falha ao exibir Avaliações de Desempenho'}
+          </div>
+          <p className="text-xs text-red-700 font-mono break-words">{this.state.errorMessage}</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, errorMessage: '' })}
+            className="px-3 py-1.5 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function calcularResumoSeguro(avaliacao: AvaliacaoDesempenho, medicaoValor: number) {
+  try {
+    const normalizada: AvaliacaoDesempenho = {
+      ...avaliacao,
+      metaMinima: typeof avaliacao.metaMinima === 'number' ? avaliacao.metaMinima : 0.8,
+      fatorMaximo: typeof avaliacao.fatorMaximo === 'number' ? avaliacao.fatorMaximo : 1.0,
+      itens:
+        Array.isArray(avaliacao.itens) && avaliacao.itens.length > 0
+          ? avaliacao.itens
+          : criarItensAvaliacaoPadrao(),
+    };
+    const res = calcularAvaliacaoDesempenho(normalizada);
+    return {
+      nma: Number.isFinite(res?.nma) ? res.nma : 0,
+      maa: Number.isFinite(res?.maa) ? res.maa : 0,
+      metaMinima: Number.isFinite(res?.metaMinima) ? res.metaMinima : 0.8,
+      fatorPagamento: Number.isFinite(res?.fatorPagamento) ? res.fatorPagamento : 1.0,
+      valorApurado: Number.isFinite(res?.valorApurado) ? res.valorApurado : medicaoValor || 0,
+    };
+  } catch {
+    return {
+      nma: typeof avaliacao?.nma === 'number' ? avaliacao.nma : 0,
+      maa: typeof avaliacao?.maa === 'number' ? avaliacao.maa : 0,
+      metaMinima: typeof avaliacao?.metaMinima === 'number' ? avaliacao.metaMinima : 0.8,
+      fatorPagamento:
+        typeof avaliacao?.fatorPagamento === 'number' ? avaliacao.fatorPagamento : 1.0,
+      valorApurado:
+        typeof avaliacao?.valorApurado === 'number' ? avaliacao.valorApurado : medicaoValor || 0,
+    };
+  }
+}
+
+function AvaliacoesDesempenhoConteudo() {
   const navigate = useNavigate();
   const { db, selectedContratoId, deleteAvaliacaoDesempenho, pushToast } = useFiscalStore();
   const [medicaoEditandoId, setMedicaoEditandoId] = useState<string | null>(null);
@@ -30,25 +111,34 @@ export default function AvaliacoesDesempenhoPage() {
     useState<OpcaoUsuarioContrato | null>(null);
   const [medicaoParaNovaAvaliacaoId, setMedicaoParaNovaAvaliacaoId] = useState('');
 
+  const contratos = Array.isArray(db?.contratos) ? db.contratos : [];
+  const medicoes = Array.isArray(db?.medicoes) ? db.medicoes : [];
+
   const contratosFiltrados = useMemo(
     () =>
-      db.contratos.filter(
-        (c) => selectedContratoId === 'ALL' || c.id === selectedContratoId
+      contratos.filter(
+        (c) => !selectedContratoId || selectedContratoId === 'ALL' || c.id === selectedContratoId
       ),
-    [db.contratos, selectedContratoId]
+    [contratos, selectedContratoId]
   );
 
   const contratoReferenciaId = useMemo(() => {
-    if (selectedContratoId !== 'ALL') return selectedContratoId;
+    if (selectedContratoId && selectedContratoId !== 'ALL') return selectedContratoId;
     return contratosFiltrados[0]?.id ?? '';
   }, [selectedContratoId, contratosFiltrados]);
 
   const medicoesOrdenadas = useMemo(() => {
     const ctrIds = new Set(contratosFiltrados.map((c) => c.id));
-    return db.medicoes
-      .filter((m) => ctrIds.has(m.contratoId))
-      .sort((a, b) => b.competencia.localeCompare(a.competencia) || b.numero - a.numero);
-  }, [db.medicoes, contratosFiltrados]);
+    return medicoes
+      .filter((m) => Boolean(m) && ctrIds.has(m.contratoId))
+      .sort((a, b) => {
+        const compA = String(a?.competencia ?? '');
+        const compB = String(b?.competencia ?? '');
+        const cmpComp = compB.localeCompare(compA);
+        if (cmpComp !== 0) return cmpComp;
+        return (Number(b?.numero) || 0) - (Number(a?.numero) || 0);
+      });
+  }, [medicoes, contratosFiltrados]);
 
   useEffect(() => {
     if (medicoesOrdenadas.length === 0) {
@@ -66,12 +156,12 @@ export default function AvaliacoesDesempenhoPage() {
     return medicoesOrdenadas
       .filter((m) => Boolean(m.avaliacaoDesempenho))
       .map((medicao) => {
-        const contrato = db.contratos.find((c) => c.id === medicao.contratoId);
+        const contrato = contratos.find((c) => c.id === medicao.contratoId) ?? null;
         const avaliacao = medicao.avaliacaoDesempenho as AvaliacaoDesempenho;
-        const resumo = calcularAvaliacaoDesempenho(avaliacao);
+        const resumo = calcularResumoSeguro(avaliacao, Number(medicao.valor) || 0);
         return { medicao, contrato, avaliacao, resumo };
       });
-  }, [medicoesOrdenadas, db.contratos]);
+  }, [medicoesOrdenadas, contratos]);
 
   const indicadoresGerais = useMemo(() => {
     const total = avaliacoesComContexto.length;
@@ -99,8 +189,8 @@ export default function AvaliacoesDesempenhoPage() {
 
   const contratoEmEdicao = useMemo(() => {
     if (!medicaoEmEdicao) return null;
-    return db.contratos.find((c) => c.id === medicaoEmEdicao.contratoId) ?? null;
-  }, [medicaoEmEdicao, db.contratos]);
+    return contratos.find((c) => c.id === medicaoEmEdicao.contratoId) ?? null;
+  }, [medicaoEmEdicao, contratos]);
 
   const handleIniciarNovaAvaliacao = () => {
     if (medicoesOrdenadas.length === 0) {
@@ -145,6 +235,8 @@ export default function AvaliacoesDesempenhoPage() {
     }
   };
 
+  const usuarioInfo = avaliadorSelecionado?.usuario;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -174,7 +266,7 @@ export default function AvaliacoesDesempenhoPage() {
             >
               {medicoesOrdenadas.map((m) => (
                 <option key={m.id} value={m.id}>
-                  BM nº {m.numero.toString().padStart(2, '0')} · {m.competencia}
+                  BM nº {String(m.numero ?? 0).padStart(2, '0')} · {m.competencia || '—'}
                   {m.avaliacaoDesempenho ? ' (Avaliada)' : ' (Pendente)'}
                 </option>
               ))}
@@ -198,18 +290,16 @@ export default function AvaliacoesDesempenhoPage() {
             valorSelecionado={avaliadorSelecionadoId}
             rotulo="Usuário cadastrado / vinculado (avaliador / fiscal)"
             onSelecionarUsuario={(op) => {
-              setAvaliadorSelecionadoId(op ? op.usuario.id : '');
-              setAvaliadorSelecionado(op);
+              setAvaliadorSelecionadoId(op?.usuario?.id ?? '');
+              setAvaliadorSelecionado(op ?? null);
             }}
           />
-          {avaliadorSelecionado && (
+          {usuarioInfo?.nomeCompleto && (
             <div className="text-xs text-slate-600">
-              Avaliador: <strong>{avaliadorSelecionado.usuario.nomeCompleto}</strong>
-              {avaliadorSelecionado.usuario.cargo
-                ? ` · Cargo: ${avaliadorSelecionado.usuario.cargo}`
-                : ''}
-              {avaliadorSelecionado.usuario.registroProfissional
-                ? ` · Registro Profissional: ${avaliadorSelecionado.usuario.registroProfissional}`
+              Avaliador: <strong>{usuarioInfo.nomeCompleto}</strong>
+              {usuarioInfo.cargo ? ` · Cargo: ${usuarioInfo.cargo}` : ''}
+              {usuarioInfo.registroProfissional
+                ? ` · Registro Profissional: ${usuarioInfo.registroProfissional}`
                 : ' · Registro Profissional não informado'}
             </div>
           )}
@@ -260,11 +350,13 @@ export default function AvaliacoesDesempenhoPage() {
             </button>
           </div>
 
-          <AvaliacaoDesempenhoTab
-            medicao={medicaoEmEdicao}
-            contrato={contratoEmEdicao}
-            avaliadorSelecionado={avaliadorSelecionado}
-          />
+          <AvaliacaoErrorBoundary fallbackTitle="Erro no editor de Avaliação de Desempenho">
+            <AvaliacaoDesempenhoTab
+              medicao={medicaoEmEdicao}
+              contrato={contratoEmEdicao}
+              avaliadorSelecionado={avaliadorSelecionado}
+            />
+          </AvaliacaoErrorBoundary>
         </div>
       )}
 
@@ -309,7 +401,7 @@ export default function AvaliacoesDesempenhoPage() {
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold text-slate-900">
-                        BM nº {medicao.numero} · Competência {medicao.competencia}
+                        BM nº {medicao.numero} · Competência {medicao.competencia || '—'}
                       </span>
                       {contrato && (
                         <span className="text-xs font-mono text-[#004A8F]">
@@ -323,7 +415,9 @@ export default function AvaliacoesDesempenhoPage() {
                     </div>
                     <div className="text-xs text-slate-500">
                       {contrato ? `${contrato.contratada} · ` : ''}
-                      Período: {formatDateBR(medicao.dataInicio)} a {formatDateBR(medicao.dataFim)}
+                      Período:{' '}
+                      {medicao.dataInicio ? formatDateBR(medicao.dataInicio) : '—'} a{' '}
+                      {medicao.dataFim ? formatDateBR(medicao.dataFim) : '—'}
                     </div>
                   </div>
 
@@ -397,5 +491,13 @@ export default function AvaliacoesDesempenhoPage() {
         }}
       />
     </div>
+  );
+}
+
+export default function AvaliacoesDesempenhoPage() {
+  return (
+    <AvaliacaoErrorBoundary>
+      <AvaliacoesDesempenhoConteudo />
+    </AvaliacaoErrorBoundary>
   );
 }
