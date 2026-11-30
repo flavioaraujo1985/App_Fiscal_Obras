@@ -1,9 +1,6 @@
 import { Check, Edit3, Plus, Trash2, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import ConfirmDialog from '../../components/ConfirmDialog';
-import SeletorUsuariosVinculados, {
-  type OpcaoUsuarioContrato,
-} from '../../components/SeletorUsuariosVinculados';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { Contrato, EtapaCronograma } from '../../types';
 import { formatDateBR } from '../../utils/engineering';
@@ -22,9 +19,6 @@ export default function CronogramaTab({ contrato }: { contrato: Contrato }) {
   const [percentual, setPercentual] = useState('10');
   const [inicio, setInicio] = useState(contrato.dataInicio);
   const [fim, setFim] = useState(contrato.dataFim);
-  const [usuarioEtapaId, setUsuarioEtapaId] = useState('');
-  const [usuarioEtapaSelecionado, setUsuarioEtapaSelecionado] =
-    useState<OpcaoUsuarioContrato | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [eDesc, setEDesc] = useState('');
@@ -33,15 +27,6 @@ export default function CronogramaTab({ contrato }: { contrato: Contrato }) {
   const [eFim, setEFim] = useState('');
   const [eExec, setEExec] = useState('0');
   const [etapaToDelete, setEtapaToDelete] = useState<EtapaCronograma | null>(null);
-
-  const detalhesUsuarioSelecionado = useMemo(() => {
-    if (!usuarioEtapaSelecionado) return null;
-    return {
-      nome: usuarioEtapaSelecionado.usuario.nomeCompleto,
-      cargo: usuarioEtapaSelecionado.usuario.cargo || '',
-      registro: usuarioEtapaSelecionado.usuario.registroProfissional || '',
-    };
-  }, [usuarioEtapaSelecionado]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,27 +71,6 @@ export default function CronogramaTab({ contrato }: { contrato: Contrato }) {
         className="bg-white border border-slate-200 rounded-lg p-5 space-y-3"
       >
         <h3 className="text-sm font-semibold text-slate-900">Nova Etapa do Cronograma</h3>
-
-        <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-2">
-          <SeletorUsuariosVinculados
-            contratoId={contrato.id}
-            valorSelecionado={usuarioEtapaId}
-            rotulo="Usuário cadastrado / vinculado envolvido"
-            onSelecionarUsuario={(op) => {
-              setUsuarioEtapaId(op ? op.usuario.id : '');
-              setUsuarioEtapaSelecionado(op);
-            }}
-          />
-          {detalhesUsuarioSelecionado && (
-            <div className="text-xs text-slate-600">
-              Usuário: <strong>{detalhesUsuarioSelecionado.nome}</strong>
-              {detalhesUsuarioSelecionado.cargo ? ` · Cargo: ${detalhesUsuarioSelecionado.cargo}` : ''}
-              {detalhesUsuarioSelecionado.registro
-                ? ` · Registro Profissional: ${detalhesUsuarioSelecionado.registro}`
-                : ' · Registro Profissional não informado'}
-            </div>
-          )}
-        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
           <div className="sm:col-span-2">
