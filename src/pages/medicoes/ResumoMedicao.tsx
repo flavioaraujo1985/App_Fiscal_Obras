@@ -7,47 +7,20 @@ import {
   Save,
   Send,
   Trash2,
-  UserCheck,
-  X,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import AssinaturasPanel from '../../components/AssinaturasPanel';
 import StatusTag from '../../components/StatusTag';
 import { medicaoService } from '../../services/medicao.service';
 import { gerarPdfBoletimMedicao } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type {
-  AssinaturaEletronica,
   Contrato,
   Medicao,
   NotaFiscalMedicao,
 } from '../../types';
 import { formatCurrencyBR, formatDateBR } from '../../utils/engineering';
-
-interface PerfilUsuarioStorage {
-  id: string;
-  nomeCompleto?: string;
-  cargo?: string;
-  registroProfissional?: string;
-  matricula?: string;
-  portaria?: string;
-  ativo?: boolean;
-}
-
-interface VinculoContratoStorage {
-  id: string;
-  contratoId?: string;
-  contrato_id?: string;
-  usuarioId?: string;
-  usuario_id?: string;
-  papelContrato?: string;
-  papel_contrato?: string;
-  portariaDesignacao?: string;
-  portaria?: string;
-  ativo?: boolean;
-}
 
 export interface NotaFiscalRegistro extends NotaFiscalMedicao {
   id: string;
@@ -61,17 +34,6 @@ type MedicaoComNotas = Medicao & {
   notasFiscaisExtras?: string[];
   notasFiscais?: string[];
 };
-
-function lerArrayStorage<T>(chave: string): T[] {
-  try {
-    const raw = localStorage.getItem(chave);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as T[]) : [];
-  } catch {
-    return [];
-  }
-}
 
 function parseNotasTexto(raw?: string | string[]): string[] {
   if (!raw) return [];
@@ -97,21 +59,6 @@ function formatarValorInput(valor?: number): string {
   return valor.toFixed(2).replace('.', ',');
 }
 
-function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
-  switch (papel) {
-    case 'FISCAL_TITULAR':
-      return 'Fiscal Titular do Contrato';
-    case 'FISCAL_SUBSTITUTO':
-      return 'Fiscal Substituto do Contrato';
-    case 'GESTOR_CONTRATO':
-      return 'Gestor do Contrato';
-    case 'VISUALIZADOR':
-      return 'Visualizador';
-    default:
-      return cargoFallback || 'Fiscal do Contrato';
-  }
-}
-
 export default function ResumoMedicao({
   medicao,
   contrato,
@@ -129,8 +76,6 @@ export default function ResumoMedicao({
     criarProcessoGefispag,
     saveNotaFiscalMedicao,
     removeNotaFiscalMedicao,
-    addAssinaturaEntidade,
-    removeAssinaturaEntidade,
     pushToast,
   } = useFiscalStore();
 
@@ -186,7 +131,6 @@ export default function ResumoMedicao({
     medicao.notaFiscal?.numero ?? ''
   );
   const [gerandoPdf, setGerandoPdf] = useState(false);
-  const [puxandoAssinaturas, setPuxandoAssinaturas] = useState(false);
 
   useEffect(() => {
     setListaNfs(montarListaInicialNfs());
@@ -360,68 +304,6 @@ export default function ResumoMedicao({
         : notaFiscalEnvio.trim() || medicao.notaFiscal?.numero || 'NF-e Pendente';
     await criarProcessoGefispag(medicao.id, numeroNf, medicao.notaFiscal);
     navigate('/gefispag');
-  };
-
-  const handlePuxarAssinaturasVinculadas = async () => {
-    setPuxandoAssinaturas(true);
-    try {
-      const vinculos = lerArrayStorage<VinculoContratoStorage>('fiscalobra_contrato_usuarios_v1');
-      const perfis = lerArrayStorage<PerfilUsuarioStorage>('fiscalobra_perfis_usuario_v1');
-
-      const vinculosDoContrato = vinculos.filter((v) => {
-        const vContratoId = v.contratoId ?? v.contrato_id;
-        return vContratoId === contrato.id && v.ativo !== false;
-      });
-
-      const candidatos: AssinaturaEletronica[] = vinculosDoContrato.map((v, idx) => {
-        const vUsuarioId = v.usuarioId ?? v.usuario_id;
-        const perfil = perfis.find((p) => p.id === vUsuarioId);
-        const papel = v.papelContrato ?? v.papel_contrato;
-        const cargoBase = formatarPapelContrato(papel, perfil?.cargo);
-        const portaria = v.portariaDesignacao ?? v.portaria ?? perfil?.portaria;
-        const cargoFinal = portaria ? `${cargoBase} · Portaria ${portaria}` : cargoBase;
-        const registroFinal = perfil?.registroProfissional || perfil?.matricula || undefined;
-        const nomeFinal = perfil?.nomeCompleto?.trim() || vUsuarioId || 'Responsável Vinculado';
-
-        return {
-          id: `sig-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-          nome: nomeFinal,
-          cargo: cargoFinal,
-          registro: registroFinal,
-          dataHora: new Date().toISOString(),
-        };
-      });
-
-      const atuais = medicao.assinaturas ?? [];
-      const novas = candidatos.filter((cand) => {
-        const chaveCand = `${cand.nome}|${cand.cargo}|${cand.registro ?? ''}`.toLowerCase();
-        return !atuais.some((at) => {
-          const chaveAt = `${at.nome}|${at.cargo}|${at.registro ?? ''}`.toLowerCase();
-          return chaveCand === chaveAt;
-        });
-      });
-
-      if (novas.length === 0) {
-        pushToast(
-          'info',
-          vinculosDoContrato.length === 0
-            ? `Nenhum vínculo ativo encontrado para o contrato ${contrato.id}.`
-            : 'As assinaturas vinculadas deste contrato já constam no boletim.'
-        );
-        return;
-      }
-
-      for (const sig of novas) {
-        await addAssinaturaEntidade('MEDICAO', medicao.id, sig);
-      }
-
-      pushToast(
-        'success',
-        `${novas.length} assinatura(s) vinculada(s) adicionada(s) ao boletim.`
-      );
-    } finally {
-      setPuxandoAssinaturas(false);
-    }
   };
 
   return (
@@ -780,50 +662,6 @@ export default function ResumoMedicao({
             </button>
           )}
         </div>
-      </div>
-
-      {/* Campos de Assinatura Física do Boletim */}
-      <div className="space-y-2">
-        <div className="flex justify-end no-print">
-          <button
-            type="button"
-            disabled={puxandoAssinaturas}
-            onClick={() => void handlePuxarAssinaturasVinculadas()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 disabled:opacity-50"
-          >
-            <UserCheck className="w-3.5 h-3.5" />
-            <span>
-              {puxandoAssinaturas ? 'Puxando...' : 'Puxar Assinaturas Vinculadas'}
-            </span>
-          </button>
-        </div>
-
-        <AssinaturasPanel
-          titulo="Campos de Assinatura Física do Boletim"
-          documentoRef={`MED-${medicao.id}-${contrato.numero}`}
-          assinaturas={medicao.assinaturas ?? []}
-          presets={[
-            {
-              label: 'Fiscal',
-              nome: contrato.fiscal,
-              cargo: 'Fiscal do Contrato',
-              registro: db.configuracoes.creaFiscal,
-            },
-            {
-              label: 'Gestor',
-              nome: contrato.gestor,
-              cargo: 'Gestor do Contrato',
-            },
-            {
-              label: 'Contratada',
-              nome: contrato.contratada,
-              cargo: 'Representante da Contratada',
-              registro: contrato.cnpj,
-            },
-          ]}
-          onAdd={(sig) => addAssinaturaEntidade('MEDICAO', medicao.id, sig)}
-          onRemove={(sigId) => removeAssinaturaEntidade('MEDICAO', medicao.id, sigId)}
-        />
       </div>
     </div>
   );
