@@ -60,8 +60,6 @@ type TabKey =
   | 'ADITIVOS'
   | 'GARANTIAS'
   | 'CRONOGRAMA'
-  | 'MEDICOES'
-  | 'INCONFORMIDADES'
   | 'RELATORIOS';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
@@ -72,8 +70,6 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'ADITIVOS', label: 'Aditivos' },
   { key: 'GARANTIAS', label: 'Garantias' },
   { key: 'CRONOGRAMA', label: 'Cronograma' },
-  { key: 'MEDICOES', label: 'Medições' },
-  { key: 'INCONFORMIDADES', label: 'Inconformidades' },
   { key: 'RELATORIOS', label: 'Relatórios' },
 ];
 
@@ -1284,121 +1280,6 @@ export default function ContratoDetalhe() {
       {tab === 'ADITIVOS' && <AditivosTab contrato={contrato} />}
       {tab === 'GARANTIAS' && <GarantiasTab contrato={contrato} />}
       {tab === 'CRONOGRAMA' && <CronogramaTab contrato={contrato} />}
-
-      {tab === 'MEDICOES' && (
-        <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
-          <div className="p-4 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Medições do Contrato ({medicoesContrato.length})
-            </h3>
-            <button
-              type="button"
-              onClick={() => navigate('/medicoes')}
-              className="text-xs font-medium text-[#004A8F] hover:underline"
-            >
-              Ir para módulo de Medições
-            </button>
-          </div>
-          {medicoesContrato.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              Nenhuma medição lançada para este contrato.
-            </div>
-          ) : (
-            medicoesContrato.map((m) => (
-              <div
-                key={m.id}
-                onClick={() => navigate(`/medicoes/${m.id}`)}
-                className="p-4 flex items-center justify-between gap-4 cursor-pointer hover:bg-slate-50"
-              >
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">
-                    Boletim de Medição nº {m.numero} · Competência {m.competencia}
-                  </div>
-                  <div className="text-xs text-slate-500 font-mono">
-                    {formatDateBR(m.dataInicio)} a {formatDateBR(m.dataFim)}
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  {m.avaliacaoDesempenho && (
-                    <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                      NMA {m.avaliacaoDesempenho.nma.toFixed(2)} · MAA{' '}
-                      {m.avaliacaoDesempenho.maa.toFixed(2)}
-                    </span>
-                  )}
-                  <span className="font-mono tabular-nums text-sm font-semibold text-slate-900">
-                    {formatCurrencyBR(m.valor)}
-                  </span>
-                  <StatusTag
-                    label={m.status}
-                    tone={
-                      m.status === 'PAGA' || m.status === 'APROVADA'
-                        ? 'success'
-                        : m.status === 'REJEITADA'
-                        ? 'error'
-                        : 'info'
-                    }
-                  />
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {tab === 'INCONFORMIDADES' && (
-        <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
-          <div className="p-4 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Não Conformidades ({ncsContrato.length})
-            </h3>
-            <button
-              type="button"
-              onClick={() => navigate('/inconformidades')}
-              className="text-xs font-medium text-[#004A8F] hover:underline"
-            >
-              Abrir painel de NCs
-            </button>
-          </div>
-          {ncsContrato.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              Nenhuma não conformidade registrada para este contrato.
-            </div>
-          ) : (
-            ncsContrato.map((nc) => (
-              <div
-                key={nc.id}
-                onClick={() => navigate(`/inconformidades/${nc.id}`)}
-                className="p-4 flex items-center justify-between gap-4 cursor-pointer hover:bg-slate-50"
-              >
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">
-                    <span className="font-mono text-[#004A8F]">{nc.codigo}</span> · {nc.titulo}
-                  </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Origem: {nc.origem} · Prazo limite: {formatDateBR(nc.dataLimite)}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusTag
-                    label={nc.gravidade}
-                    tone={
-                      nc.gravidade === 'CRITICA' || nc.gravidade === 'ALTA'
-                        ? 'error'
-                        : nc.gravidade === 'MEDIA'
-                        ? 'warning'
-                        : 'neutral'
-                    }
-                  />
-                  <StatusTag
-                    label={nc.status}
-                    tone={nc.status === 'ENCERRADA' ? 'success' : 'info'}
-                  />
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
 
       {tab === 'RELATORIOS' && (
         <div className="space-y-6">
