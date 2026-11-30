@@ -1,13 +1,29 @@
-import { CheckCircle2, FileDown, Plus, Send, UserCheck, X, XCircle } from 'lucide-react';
+import {
+  CheckCircle2,
+  Edit3,
+  FileDown,
+  FileText,
+  RotateCcw,
+  Save,
+  Send,
+  Trash2,
+  UserCheck,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
-import NotaFiscalCard from '../../components/NotaFiscalCard';
 import StatusTag from '../../components/StatusTag';
 import { medicaoService } from '../../services/medicao.service';
 import { gerarPdfBoletimMedicao } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
-import type { AssinaturaEletronica, Contrato, Medicao } from '../../types';
+import type {
+  AssinaturaEletronica,
+  Contrato,
+  Medicao,
+  NotaFiscalMedicao,
+} from '../../types';
 import { formatCurrencyBR, formatDateBR } from '../../utils/engineering';
 
 interface PerfilUsuarioStorage {
@@ -33,7 +49,15 @@ interface VinculoContratoStorage {
   ativo?: boolean;
 }
 
-type MedicaoComNotasExtras = Medicao & {
+export interface NotaFiscalRegistro extends NotaFiscalMedicao {
+  id: string;
+  serie?: string;
+  chaveAcesso?: string;
+  arquivoNome?: string;
+}
+
+type MedicaoComNotas = Medicao & {
+  notasFiscaisDetalhadas?: NotaFiscalRegistro[];
   notasFiscaisExtras?: string[];
   notasFiscais?: string[];
 };
@@ -60,6 +84,17 @@ function parseNotasTexto(raw?: string | string[]): string[] {
         .filter(Boolean)
     )
   );
+}
+
+function parseValorMoeda(valorTexto: string, fallback: number): number {
+  const limpo = valorTexto.replace(/\s+/g, '').replace(/\./g, '').replace(',', '.');
+  const num = Number(limpo);
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
+function formatarValorInput(valor?: number): string {
+  if (typeof valor !== 'number' || Number.isNaN(valor)) return '';
+  return valor.toFixed(2).replace('.', ',');
 }
 
 function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
@@ -99,56 +134,185 @@ export default function ResumoMedicao({
     pushToast,
   } = useFiscalStore();
 
-  const medicaoExt = medicao as MedicaoComNotasExtras;
-  const notasExtrasIniciais = parseNotasTexto(
-    medicaoExt.notasFiscaisExtras ?? medicaoExt.notasFiscais ?? []
-  );
+  const medicaoExt = medicao as MedicaoComNotas;
 
-  const [notaFiscal, setNotaFiscal] = useState(
-    medicao.notaFiscal?.numero ?? 'NF-e 000.419.105'
+  const montarListaInicialNfs = (): NotaFiscalRegistro[] => {
+    if (Array.isArray(medicaoExt.notasFiscaisDetalhadas) && medicaoExt.notasFiscaisDetalhadas.length > 0) {
+      return medicaoExt.notasFiscaisDetalhadas;
+    }
+
+    const base: NotaFiscalRegistro[] = [];
+    if (medicao.notaFiscal?.numero) {
+      base.push({
+        id: `nf-init-${medicao.id}-0`,
+        numero: medicao.notaFiscal.numero,
+        serie: '001',
+        dataEmissao: medicao.notaFiscal.dataEmissao || new Date().toISOString().slice(0, 10),
+        valor: medicao.notaFiscal.valor ?? medicao.valor,
+        emitente: medicao.notaFiscal.emitente || contrato.contratada,
+      });
+    }
+
+    const extras = parseNotasTexto(medicaoExt.notasFiscaisExtras ?? medicaoExt.notasFiscais ?? []);
+    for (const numExtra of extras) {
+      if (!base.some((item) => item.numero === numExtra)) {
+        base.push({
+          id: `nf-ext-${medicao.id}-${numExtra}`,
+          numero: numExtra,
+          serie: '001',
+          dataEmissao: medicao.dataFim || new Date().toISOString().slice(0, 10),
+          valor: medicao.valor,
+          emitente: contrato.contratada,
+        });
+      }
+    }
+
+    return base;
+  };
+
+  const [listaNfs, setListaNfs] = useState<NotaFiscalRegistro[]>(montarListaInicialNfs);
+  const [editandoNfId, setEditandoNfId] = useState<string | null>(null);
+
+  const [nfNumero, setNfNumero] = useState('');
+  const [nfSerie, setNfSerie] = useState('001');
+  const [nfDataEmissao, setNfDataEmissao] = useState(
+    medicao.dataFim || new Date().toISOString().slice(0, 10)
   );
-  const [notasAdicionais, setNotasAdicionais] = useState<string[]>(notasExtrasIniciais);
-  const [novaNotaInput, setNovaNotaInput] = useState('');
+  const [nfValorTexto, setNfValorTexto] = useState(formatarValorInput(medicao.valor));
+  const [nfChaveAcesso, setNfChaveAcesso] = useState('');
+  const [nfArquivoNome, setNfArquivoNome] = useState('');
+
+  const [notaFiscalEnvio, setNotaFiscalEnvio] = useState(
+    medicao.notaFiscal?.numero ?? ''
+  );
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [puxandoAssinaturas, setPuxandoAssinaturas] = useState(false);
 
   useEffect(() => {
-    if (medicao.notaFiscal?.numero) {
-      setNotaFiscal(medicao.notaFiscal.numero);
-    }
-  }, [medicao.notaFiscal?.numero]);
+    setListaNfs(montarListaInicialNfs());
+  }, [medicao.id, medicao.notaFiscal, medicaoExt.notasFiscaisDetalhadas, medicaoExt.notasFiscaisExtras]);
 
   useEffect(() => {
-    setNotasAdicionais(
-      parseNotasTexto(medicaoExt.notasFiscaisExtras ?? medicaoExt.notasFiscais ?? [])
-    );
-  }, [medicao.id, medicaoExt.notasFiscaisExtras, medicaoExt.notasFiscais]);
+    if (listaNfs.length > 0 && !notaFiscalEnvio) {
+      setNotaFiscalEnvio(listaNfs[0].numero);
+    }
+  }, [listaNfs, notaFiscalEnvio]);
 
-  const persistirNotasAdicionais = async (atualizadas: string[]) => {
-    setNotasAdicionais(atualizadas);
+  const resetarCamposNf = () => {
+    setEditandoNfId(null);
+    setNfNumero('');
+    setNfSerie('001');
+    setNfDataEmissao(medicao.dataFim || new Date().toISOString().slice(0, 10));
+    setNfValorTexto(formatarValorInput(medicao.valor));
+    setNfChaveAcesso('');
+    setNfArquivoNome('');
+  };
+
+  const sincronizarListaNfs = async (novaLista: NotaFiscalRegistro[], mensagem?: string) => {
+    setListaNfs(novaLista);
+    const numeros = novaLista.map((n) => n.numero.trim()).filter(Boolean);
+    const primeira = novaLista[0];
+
+    if (primeira) {
+      const nfPrincipal: NotaFiscalMedicao = {
+        numero: primeira.numero,
+        dataEmissao: primeira.dataEmissao,
+        valor: primeira.valor,
+        emitente: primeira.emitente || contrato.contratada,
+      };
+      await saveNotaFiscalMedicao(medicao.id, nfPrincipal);
+      setNotaFiscalEnvio(primeira.numero);
+    } else {
+      await removeNotaFiscalMedicao(medicao.id);
+      setNotaFiscalEnvio('');
+    }
+
     await updateMedicao(
       medicao.id,
       {
-        notasFiscaisExtras: atualizadas,
-        notasFiscais: atualizadas,
+        notasFiscaisDetalhadas: novaLista,
+        notasFiscaisExtras: numeros,
+        notasFiscais: numeros,
       } as Partial<Medicao>,
-      'Lista de notas fiscais da medição atualizada.'
+      mensagem
     );
   };
 
-  const handleAdicionarNotas = async () => {
-    const adicionadas = parseNotasTexto(novaNotaInput);
-    if (adicionadas.length === 0) return;
-    const atualizadas = Array.from(new Set([...notasAdicionais, ...adicionadas]));
-    setNovaNotaInput('');
-    await persistirNotasAdicionais(atualizadas);
-    pushToast('success', `${adicionadas.length} nota(s) fiscal(is) adicionada(s) ao resumo.`);
+  const handleSalvarOuAdicionarNf = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const numeroLimpo = nfNumero.trim();
+    if (!numeroLimpo) {
+      pushToast('info', 'Informe o Nº da Nota Fiscal.');
+      return;
+    }
+
+    const valorConvertido = parseValorMoeda(nfValorTexto, medicao.valor);
+    const dataLimpa = nfDataEmissao || new Date().toISOString().slice(0, 10);
+    const serieLimpa = nfSerie.trim() || '001';
+    const chaveLimpa = nfChaveAcesso.trim() || undefined;
+
+    if (editandoNfId) {
+      const atualizada = listaNfs.map((item) =>
+        item.id === editandoNfId
+          ? {
+              ...item,
+              numero: numeroLimpo,
+              serie: serieLimpa,
+              dataEmissao: dataLimpa,
+              valor: valorConvertido,
+              emitente: contrato.contratada,
+              chaveAcesso: chaveLimpa,
+              arquivoNome: nfArquivoNome || item.arquivoNome,
+            }
+          : item
+      );
+      await sincronizarListaNfs(
+        atualizada,
+        `Nota Fiscal ${numeroLimpo} atualizada na medição.`
+      );
+      pushToast('success', `NF ${numeroLimpo} atualizada.`);
+    } else {
+      const novaNf: NotaFiscalRegistro = {
+        id: `nf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        numero: numeroLimpo,
+        serie: serieLimpa,
+        dataEmissao: dataLimpa,
+        valor: valorConvertido,
+        emitente: contrato.contratada,
+        chaveAcesso: chaveLimpa,
+        arquivoNome: nfArquivoNome || undefined,
+      };
+      const atualizada = [...listaNfs, novaNf];
+      await sincronizarListaNfs(
+        atualizada,
+        `Nota Fiscal ${numeroLimpo} adicionada à medição.`
+      );
+      pushToast('success', `NF ${numeroLimpo} adicionada. Campos prontos para nova NF.`);
+    }
+
+    resetarCamposNf();
   };
 
-  const handleRemoverNotaAdicional = async (notaAlvo: string) => {
-    const atualizadas = notasAdicionais.filter((n) => n !== notaAlvo);
-    await persistirNotasAdicionais(atualizadas);
-    pushToast('info', `Nota ${notaAlvo} removida.`);
+  const handleEditarNf = (nf: NotaFiscalRegistro) => {
+    setEditandoNfId(nf.id);
+    setNfNumero(nf.numero);
+    setNfSerie(nf.serie || '001');
+    setNfDataEmissao(nf.dataEmissao || medicao.dataFim || new Date().toISOString().slice(0, 10));
+    setNfValorTexto(formatarValorInput(nf.valor));
+    setNfChaveAcesso(nf.chaveAcesso || '');
+    setNfArquivoNome(nf.arquivoNome || '');
+  };
+
+  const handleExcluirNf = async (nf: NotaFiscalRegistro) => {
+    const filtrada = listaNfs.filter((item) => item.id !== nf.id);
+    if (editandoNfId === nf.id) {
+      resetarCamposNf();
+    }
+    await sincronizarListaNfs(
+      filtrada,
+      `Nota Fiscal ${nf.numero} removida da medição.`
+    );
+    pushToast('info', `NF ${nf.numero} excluída.`);
   };
 
   const ncsContrato = db.naoConformidades.filter((nc) => nc.contratoId === contrato.id);
@@ -168,12 +332,7 @@ export default function ResumoMedicao({
   const acumuladoPercent = medicaoService.percentualAcumuladoContrato(contrato, db.medicoes);
   const processoExistente = db.processosGefispag.find((p) => p.medicaoId === medicao.id);
 
-  const todasNotasResumo = Array.from(
-    new Set([
-      ...parseNotasTexto(medicao.notaFiscal?.numero),
-      ...notasAdicionais,
-    ])
-  );
+  const numerosCadastrados = listaNfs.map((n) => n.numero).filter(Boolean);
 
   const handleGerarPdf = async () => {
     setGerandoPdf(true);
@@ -196,9 +355,9 @@ export default function ResumoMedicao({
       return;
     }
     const numeroNf =
-      todasNotasResumo.length > 0
-        ? todasNotasResumo.join(', ')
-        : notaFiscal.trim() || medicao.notaFiscal?.numero || 'NF-e Pendente';
+      numerosCadastrados.length > 0
+        ? numerosCadastrados.join(', ')
+        : notaFiscalEnvio.trim() || medicao.notaFiscal?.numero || 'NF-e Pendente';
     await criarProcessoGefispag(medicao.id, numeroNf, medicao.notaFiscal);
     navigate('/gefispag');
   };
@@ -279,7 +438,7 @@ export default function ResumoMedicao({
             <div className="text-xs text-slate-500 mt-1 font-mono">
               Período: {formatDateBR(medicao.dataInicio)} a {formatDateBR(medicao.dataFim)} ·
               Competência: {medicao.competencia} · Fiscal: {contrato.fiscal}
-              {todasNotasResumo.length > 0 ? ` · NFs: ${todasNotasResumo.join(', ')}` : ''}
+              {numerosCadastrados.length > 0 ? ` · NFs: ${numerosCadastrados.join(', ')}` : ''}
             </div>
           </div>
 
@@ -335,72 +494,185 @@ export default function ResumoMedicao({
         </div>
       </div>
 
-      {/* Nota Fiscal da Contratada */}
-      <NotaFiscalCard
-        notaFiscal={medicao.notaFiscal}
-        valorSugerido={medicao.valor}
-        contratada={contrato.contratada}
-        onSave={(nf) => saveNotaFiscalMedicao(medicao.id, nf)}
-        onDelete={() => removeNotaFiscalMedicao(medicao.id)}
-      />
-
-      {/* Notas Fiscais Adicionais da Medição */}
-      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3 no-print">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Cadastro e Lista de Notas Fiscais da Contratada */}
+      <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">
-              Notas Fiscais Adicionais desta Medição
+            <h3 className="text-base font-semibold text-slate-900">
+              Notas Fiscais da Contratada
             </h3>
             <p className="text-xs text-slate-500">
-              Cadastre outras NFs/faturas/recibos vinculados a este boletim para puxar no ATESTO.
+              Emitente: {contrato.contratada} · Preencha e clique em Salvar Nota Fiscal para adicionar à medição.
             </p>
           </div>
-          <span className="font-mono text-xs text-slate-500">
-            {todasNotasResumo.length} NF(s) no total
+          <span className="text-xs font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+            {listaNfs.length} NF(s) cadastrada(s)
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <input
-            value={novaNotaInput}
-            onChange={(e) => setNovaNotaInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ',') {
-                e.preventDefault();
-                void handleAdicionarNotas();
-              }
-            }}
-            placeholder="Ex: 45428099, 45428120"
-            className="flex-1 px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
-          />
-          <button
-            type="button"
-            onClick={() => void handleAdicionarNotas()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Adicionar NF</span>
-          </button>
-        </div>
+        <form onSubmit={(e) => void handleSalvarOuAdicionarNf(e)} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Nº da Nota Fiscal *
+              </label>
+              <input
+                required
+                value={nfNumero}
+                onChange={(e) => setNfNumero(e.target.value)}
+                placeholder="Ex: 465247"
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
+              />
+            </div>
 
-        {notasAdicionais.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 pt-1">
-            {notasAdicionais.map((nf) => (
-              <span
-                key={nf}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono bg-slate-100 text-slate-800 border border-slate-300 rounded-md"
-              >
-                <span>{nf}</span>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Série
+              </label>
+              <input
+                value={nfSerie}
+                onChange={(e) => setNfSerie(e.target.value)}
+                placeholder="001"
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Data de Emissão *
+              </label>
+              <input
+                required
+                type="date"
+                value={nfDataEmissao}
+                onChange={(e) => setNfDataEmissao(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Valor da NF (R$) *
+              </label>
+              <input
+                required
+                value={nfValorTexto}
+                onChange={(e) => setNfValorTexto(e.target.value)}
+                placeholder="3600,25"
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Arquivo NF (PDF / Foto)
+              </label>
+              <label className="flex items-center justify-center gap-1.5 w-full px-3 py-2 text-xs font-mono text-slate-600 bg-slate-50 border border-dashed border-slate-300 rounded-md cursor-pointer hover:bg-slate-100 truncate">
+                <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="truncate">{nfArquivoNome || 'Selecionar arquivo'}</span>
+                <input
+                  type="file"
+                  accept=".pdf,image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    setNfArquivoNome(file ? file.name : '');
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+            <div className="flex-1">
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Chave de Acesso NF-e / Código de Autenticidade NFS-e
+              </label>
+              <input
+                value={nfChaveAcesso}
+                onChange={(e) => setNfChaveAcesso(e.target.value)}
+                placeholder="Ex: 2526 1108 4219 0000 0144 5500 1000 4191 0512 3456 7890"
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {editandoNfId && (
                 <button
                   type="button"
-                  onClick={() => void handleRemoverNotaAdicional(nf)}
-                  className="text-slate-500 hover:text-red-600"
-                  aria-label={`Remover NF ${nf}`}
+                  onClick={resetarCamposNf}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Cancelar Edição</span>
                 </button>
-              </span>
-            ))}
+              )}
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{editandoNfId ? 'Atualizar Nota Fiscal' : 'Salvar Nota Fiscal'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {/* Lista de NFs Cadastradas */}
+        {listaNfs.length > 0 && (
+          <div className="border-t border-slate-200 pt-4 space-y-2">
+            <div className="text-xs font-semibold text-slate-700">
+              Notas Fiscais Inseridas nesta Medição
+            </div>
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-md">
+              {listaNfs.map((nf) => (
+                <div
+                  key={nf.id}
+                  className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white hover:bg-slate-50/70"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                      <span className="font-bold text-slate-900">NF {nf.numero}</span>
+                      {nf.serie && <span className="text-slate-500">· Série {nf.serie}</span>}
+                      {nf.dataEmissao && (
+                        <span className="text-slate-500">· {formatDateBR(nf.dataEmissao)}</span>
+                      )}
+                      {typeof nf.valor === 'number' && (
+                        <span className="font-semibold text-[#004A8F]">
+                          · {formatCurrencyBR(nf.valor)}
+                        </span>
+                      )}
+                    </div>
+                    {(nf.chaveAcesso || nf.arquivoNome) && (
+                      <div className="text-[11px] font-mono text-slate-500">
+                        {nf.chaveAcesso ? `Chave: ${nf.chaveAcesso}` : ''}
+                        {nf.chaveAcesso && nf.arquivoNome ? ' · ' : ''}
+                        {nf.arquivoNome ? `Arquivo: ${nf.arquivoNome}` : ''}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0 no-print">
+                    <button
+                      type="button"
+                      onClick={() => handleEditarNf(nf)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded hover:bg-blue-100"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Editar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExcluirNf(nf)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Excluir</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -482,8 +754,8 @@ export default function ResumoMedicao({
             <div className="flex items-center gap-2">
               <input
                 type="text"
-                value={notaFiscal}
-                onChange={(e) => setNotaFiscal(e.target.value)}
+                value={notaFiscalEnvio}
+                onChange={(e) => setNotaFiscalEnvio(e.target.value)}
                 placeholder="Nº Nota Fiscal"
                 className="px-3 py-2 text-xs font-mono border border-slate-300 rounded-md w-44"
               />
