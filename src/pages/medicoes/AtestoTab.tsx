@@ -1,5 +1,5 @@
-import { FileCheck2, Plus, RotateCcw, X } from 'lucide-react';
-import { useState } from 'react';
+import { DownloadCloud, FileCheck2, Plus, RotateCcw, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { AssinaturaEletronica, Contrato, Medicao } from '../../types';
@@ -41,7 +41,21 @@ export interface AtestoMedicao {
   atualizadoEm: string;
 }
 
-type MedicaoComAtesto = Medicao & { atesto?: AtestoMedicao };
+type NotaFiscalItem =
+  | string
+  | {
+      numero?: string;
+      chave?: string;
+      medicaoId?: string;
+      medicao_id?: string;
+    };
+
+type MedicaoComAtesto = Medicao & {
+  atesto?: AtestoMedicao;
+  notasFiscais?: NotaFiscalItem[];
+  notaFiscais?: NotaFiscalItem[];
+  nfList?: NotaFiscalItem[];
+};
 
 function lerArrayStorage<T>(chave: string): T[] {
   try {
@@ -69,21 +83,32 @@ function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
   }
 }
 
-function parseListaNotas(textoOuLista?: string | string[]): string[] {
+function parseListaNotas(textoOuLista?: unknown): string[] {
+  if (!textoOuLista) return [];
+
   if (Array.isArray(textoOuLista)) {
     return Array.from(
       new Set(
-        textoOuLista
-          .flatMap((item) => String(item).split(/[,;\n]+/))
-          .map((s) => s.trim())
-          .filter(Boolean)
+        textoOuLista.flatMap((item) => {
+          if (typeof item === 'string') return parseListaNotas(item);
+          if (item && typeof item === 'object') {
+            const obj = item as { numero?: unknown; chave?: unknown };
+            return parseListaNotas(obj.numero ?? obj.chave ?? '');
+          }
+          return [];
+        })
       )
     );
   }
-  if (!textoOuLista) return [];
+
+  if (typeof textoOuLista === 'object') {
+    const obj = textoOuLista as { numero?: unknown; chave?: unknown };
+    return parseListaNotas(obj.numero ?? obj.chave ?? '');
+  }
+
   return Array.from(
     new Set(
-      textoOuLista
+      String(textoOuLista)
         .split(/[,;\n]+/)
         .map((s) => s.trim())
         .filter(Boolean)
@@ -91,7 +116,64 @@ function parseListaNotas(textoOuLista?: string | string[]): string[] {
   );
 }
 
-function formatarTrechoDocumentosFiscais(notas: string[]): string {
+function extrairNotasDoResumoMedicao(medicao: MedicaoComAtesto): string[] {
+  const encontradas: string[] = [];
+
+  const adicionar = (valor: unknown) => {
+    for (const n of parseListaNotas(valor)) {
+      if (!encontradas.includes(n)) {
+        encontradas.push(n);
+      }
+    }
+  };
+
+  adicionar(medicao.notaFiscal?.numero);
+  adicionar(medicao.notaFiscal);
+  adicionar(medicao.notasFiscais);
+  adicionar(medicao.notaFiscais);
+  adicionar(medicao.nfList);
+
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const chave = localStorage.key(i);
+      if (!chave) continue;
+      const lower = chave.toLowerCase();
+      if (!lower.includes('nota') && !lower.includes('nf') && !lower.includes('fiscalobra')) {
+        continue;
+      }
+      const bruto = localStorage.getItem(chave);
+      if (!bruto || !bruto.includes(medicao.id)) continue;
+
+      const parsed = JSON.parse(bruto);
+      if (Array.isArray(parsed)) {
+        for (const entry of parsed) {
+          if (
+            entry &&
+            typeof entry === 'object' &&
+            ((entry as { medicaoId?: string; medicao_id?: string }).medicaoId === medicao.id ||
+              (entry as { medicaoId?: string; medicao_id?: string }).medicao_id === medicao.id)
+          ) {
+            adicionar(entry);
+            adicionar((entry as { numero?: unknown; notas?: unknown; notasFiscais?: unknown }).numero);
+            adicionar((entry as { notas?: unknown }).notas);
+            adicionar((entry as { notasFiscais?: unknown }).notasFiscais);
+          }
+        }
+      } else if (parsed && typeof parsed === 'object') {
+        const porMedicao = (parsed as Record<string, unknown>)[medicao.id];
+        if (porMedicao) {
+          adicionar(porMedicao);
+        }
+      }
+    }
+  } catch {
+    // Ignora entradas não-JSON ou inacessíveis no storage
+  }
+
+  return encontradas;
+}
+
+function formatarNumerosAposPrefixo(notas: string[]): string {
   if (notas.length === 0) return 'de N° A INFORMAR';
   if (notas.length === 1) return `de N° ${notas[0]}`;
   if (notas.length === 2) return `de N°s ${notas[0]} e ${notas[1]}`;
@@ -113,10 +195,10 @@ function montarTextoPadraoAtesto({
 }): string {
   const cnpjTexto = contrato.cnpj ? `, inscrito sob o CNPJ ${contrato.cnpj}` : '';
   const gefispagTexto = processoGefispag ? ` - GEFISPAG ${processoGefispag}` : '';
-  const docsTexto = formatarTrechoDocumentosFiscais(notasFiscais);
+  const complementoNumero = formatarNumerosAposPrefixo(notasFiscais);
 
   return [
-    `ATESTO, sob pena de responsabilidade, que o MATERIAL/SERVIÇO/EXECUÇÃO DA OBRA constante nos documentos FISCAL/RECIBO/FATURA ${docsTexto} foram RECEBIDOS/PRESTADOS no período de ${periodoReferencia}, em conformidade com o objeto estabelecido no CONTRATO de N° ${contrato.numero} e nas condições de quantidade, de qualidade e de valor especificadas e, que o CONTRATADO, ${contrato.contratada}${cnpjTexto}, cumpriu regularmente suas obrigações contratuais e demais requisitos preconizados na documentação vinculada ao instrumento, no Regulamento Interno de Licitações, Contratos e Convênios da CAERN - RILCC e na legislação pertinente, notadamente a Lei 13.303 de 30/06/2016, por fim, DECLARO ter verificado os documentos comprobatórios elencados no CHECKLIST DE GESTÃO/FISCALIZAÇÃO PARA FINS DE PAGAMENTO${gefispagTexto} e apensados a este processo.`,
+    `ATESTO, sob pena de responsabilidade, que o MATERIAL/SERVIÇO/EXECUÇÃO DA OBRA constante nos documentos FISCAL/RECIBO/FATURA ${complementoNumero} foram RECEBIDOS/PRESTADOS no período de ${periodoReferencia}, em conformidade com o objeto estabelecido no CONTRATO de N° ${contrato.numero} e nas condições de quantidade, de qualidade e de valor especificadas e, que o CONTRATADO, ${contrato.contratada}${cnpjTexto}, cumpriu regularmente suas obrigações contratuais e demais requisitos preconizados na documentação vinculada ao instrumento, no Regulamento Interno de Licitações, Contratos e Convênios da CAERN - RILCC e na legislação pertinente, notadamente a Lei 13.303 de 30/06/2016, por fim, DECLARO ter verificado os documentos comprobatórios elencados no CHECKLIST DE GESTÃO/FISCALIZAÇÃO PARA FINS DE PAGAMENTO${gefispagTexto} e apensados a este processo.`,
     '',
     'Nos termos do Art. 201 do Regulamento Interno de Licitações, Contratos e Convênios da CAERN - RILCC É competência do Gestor ou fiscal da CAERN, dentre outras:',
     'I - provocar a instauração de processo administrativo com o objetivo de apurar responsabilidade ou prejuízo resultante de erro ou vício na execução do contrato ou de promover alteração contratual, especialmente no caso de solução adotada em projeto inadequado, desatualizado tecnologicamente ou inapropriado ao local específico;',
@@ -143,13 +225,14 @@ export default function AtestoTab({
 
   const medicaoExt = medicao as MedicaoComAtesto;
   const processoGefispagVinculado = db.processosGefispag.find((p) => p.medicaoId === medicao.id);
+  const notasDoResumo = extrairNotasDoResumoMedicao(medicaoExt);
 
   const notasIniciais = (() => {
     const daLista = parseListaNotas(medicaoExt.atesto?.documentosFiscais);
     if (daLista.length > 0) return daLista;
     const doCampo = parseListaNotas(medicaoExt.atesto?.documentoFiscal);
     if (doCampo.length > 0) return doCampo;
-    return parseListaNotas(medicao.notaFiscal?.numero);
+    return notasDoResumo;
   })();
 
   const [unidadeGestora, setUnidadeGestora] = useState(
@@ -175,6 +258,30 @@ export default function AtestoTab({
         processoGefispag: processoGefispagVinculado?.numeroProcesso ?? '',
       })
   );
+
+  useEffect(() => {
+    if (notasFiscais.length === 0 && notasDoResumo.length > 0) {
+      setNotasFiscais(notasDoResumo);
+    }
+  }, [notasFiscais.length, notasDoResumo]);
+
+  const handlePuxarNotasDoResumo = () => {
+    const encontradas = extrairNotasDoResumoMedicao(medicaoExt);
+    if (encontradas.length === 0) {
+      pushToast(
+        'info',
+        'Nenhuma NF encontrada na aba Resumo/NF para esta medição.'
+      );
+      return;
+    }
+
+    const combinadas = Array.from(new Set([...notasFiscais, ...encontradas]));
+    setNotasFiscais(combinadas);
+    pushToast(
+      'success',
+      `${encontradas.length} NF(s) localizada(s) na aba Resumo/NF.`
+    );
+  };
 
   const adicionarNotasDoInput = (valorBruto?: string) => {
     const fonte = valorBruto ?? novaNotaInput;
@@ -313,12 +420,20 @@ export default function AtestoTab({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {medicaoExt.atesto?.atualizadoEm && (
               <span className="text-xs font-mono text-slate-500">
                 Atualizado: {formatDateBR(medicaoExt.atesto.atualizadoEm)}
               </span>
             )}
+            <button
+              type="button"
+              onClick={handlePuxarNotasDoResumo}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100"
+            >
+              <DownloadCloud className="w-3.5 h-3.5" />
+              <span>Puxar NFs do Resumo</span>
+            </button>
             <button
               type="button"
               onClick={handleRestaurarModelo}
