@@ -1,4 +1,4 @@
-import { FileCheck2, RotateCcw } from 'lucide-react';
+import { FileCheck2, Plus, RotateCcw, X } from 'lucide-react';
 import { useState } from 'react';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
 import { useFiscalStore } from '../../store/useFiscalStore';
@@ -33,6 +33,7 @@ export interface AtestoMedicao {
   medicaoId: string;
   unidadeGestora: string;
   documentoFiscal: string;
+  documentosFiscais?: string[];
   periodoReferencia: string;
   processoGefispag: string;
   referenciaProcesso: string;
@@ -68,22 +69,54 @@ function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
   }
 }
 
+function parseListaNotas(textoOuLista?: string | string[]): string[] {
+  if (Array.isArray(textoOuLista)) {
+    return Array.from(
+      new Set(
+        textoOuLista
+          .flatMap((item) => String(item).split(/[,;\n]+/))
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+  }
+  if (!textoOuLista) return [];
+  return Array.from(
+    new Set(
+      textoOuLista
+        .split(/[,;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+function formatarTrechoDocumentosFiscais(notas: string[]): string {
+  if (notas.length === 0) return 'de N° A INFORMAR';
+  if (notas.length === 1) return `de N° ${notas[0]}`;
+  if (notas.length === 2) return `de N°s ${notas[0]} e ${notas[1]}`;
+  const iniciais = notas.slice(0, -1).join(', ');
+  const ultima = notas[notas.length - 1];
+  return `de N°s ${iniciais} e ${ultima}`;
+}
+
 function montarTextoPadraoAtesto({
   contrato,
-  documentoFiscal,
+  notasFiscais,
   periodoReferencia,
   processoGefispag,
 }: {
   contrato: Contrato;
-  documentoFiscal: string;
+  notasFiscais: string[];
   periodoReferencia: string;
   processoGefispag: string;
 }): string {
   const cnpjTexto = contrato.cnpj ? `, inscrito sob o CNPJ ${contrato.cnpj}` : '';
   const gefispagTexto = processoGefispag ? ` - GEFISPAG ${processoGefispag}` : '';
+  const docsTexto = formatarTrechoDocumentosFiscais(notasFiscais);
 
   return [
-    `ATESTO, sob pena de responsabilidade, que o MATERIAL/SERVIÇO/EXECUÇÃO DA OBRA constante nos documentos FISCAL/RECIBO/FATURA de N° ${documentoFiscal} foram RECEBIDOS/PRESTADOS no período de ${periodoReferencia}, em conformidade com o objeto estabelecido no CONTRATO de N° ${contrato.numero} e nas condições de quantidade, de qualidade e de valor especificadas e, que o CONTRATADO, ${contrato.contratada}${cnpjTexto}, cumpriu regularmente suas obrigações contratuais e demais requisitos preconizados na documentação vinculada ao instrumento, no Regulamento Interno de Licitações, Contratos e Convênios da CAERN - RILCC e na legislação pertinente, notadamente a Lei 13.303 de 30/06/2016, por fim, DECLARO ter verificado os documentos comprobatórios elencados no CHECKLIST DE GESTÃO/FISCALIZAÇÃO PARA FINS DE PAGAMENTO${gefispagTexto} e apensados a este processo.`,
+    `ATESTO, sob pena de responsabilidade, que o MATERIAL/SERVIÇO/EXECUÇÃO DA OBRA constante nos documentos FISCAL/RECIBO/FATURA ${docsTexto} foram RECEBIDOS/PRESTADOS no período de ${periodoReferencia}, em conformidade com o objeto estabelecido no CONTRATO de N° ${contrato.numero} e nas condições de quantidade, de qualidade e de valor especificadas e, que o CONTRATADO, ${contrato.contratada}${cnpjTexto}, cumpriu regularmente suas obrigações contratuais e demais requisitos preconizados na documentação vinculada ao instrumento, no Regulamento Interno de Licitações, Contratos e Convênios da CAERN - RILCC e na legislação pertinente, notadamente a Lei 13.303 de 30/06/2016, por fim, DECLARO ter verificado os documentos comprobatórios elencados no CHECKLIST DE GESTÃO/FISCALIZAÇÃO PARA FINS DE PAGAMENTO${gefispagTexto} e apensados a este processo.`,
     '',
     'Nos termos do Art. 201 do Regulamento Interno de Licitações, Contratos e Convênios da CAERN - RILCC É competência do Gestor ou fiscal da CAERN, dentre outras:',
     'I - provocar a instauração de processo administrativo com o objetivo de apurar responsabilidade ou prejuízo resultante de erro ou vício na execução do contrato ou de promover alteração contratual, especialmente no caso de solução adotada em projeto inadequado, desatualizado tecnologicamente ou inapropriado ao local específico;',
@@ -111,12 +144,19 @@ export default function AtestoTab({
   const medicaoExt = medicao as MedicaoComAtesto;
   const processoGefispagVinculado = db.processosGefispag.find((p) => p.medicaoId === medicao.id);
 
+  const notasIniciais = (() => {
+    const daLista = parseListaNotas(medicaoExt.atesto?.documentosFiscais);
+    if (daLista.length > 0) return daLista;
+    const doCampo = parseListaNotas(medicaoExt.atesto?.documentoFiscal);
+    if (doCampo.length > 0) return doCampo;
+    return parseListaNotas(medicao.notaFiscal?.numero);
+  })();
+
   const [unidadeGestora, setUnidadeGestora] = useState(
     medicaoExt.atesto?.unidadeGestora ?? 'UNIDADE DE OPERAÇÃO E MANUTENÇÃO DE ESGOTOS - RSE'
   );
-  const [documentoFiscal, setDocumentoFiscal] = useState(
-    medicaoExt.atesto?.documentoFiscal ?? medicao.notaFiscal?.numero ?? ''
-  );
+  const [notasFiscais, setNotasFiscais] = useState<string[]>(notasIniciais);
+  const [novaNotaInput, setNovaNotaInput] = useState('');
   const [periodoReferencia, setPeriodoReferencia] = useState(
     medicaoExt.atesto?.periodoReferencia ?? medicao.competencia
   );
@@ -130,30 +170,58 @@ export default function AtestoTab({
     medicaoExt.atesto?.textoAtesto ??
       montarTextoPadraoAtesto({
         contrato,
-        documentoFiscal: medicao.notaFiscal?.numero ?? 'A INFORMAR',
+        notasFiscais: notasIniciais,
         periodoReferencia: medicao.competencia,
         processoGefispag: processoGefispagVinculado?.numeroProcesso ?? '',
       })
   );
 
+  const adicionarNotasDoInput = (valorBruto?: string) => {
+    const fonte = valorBruto ?? novaNotaInput;
+    const adicionadas = parseListaNotas(fonte);
+    if (adicionadas.length === 0) return;
+
+    const atualizadas = Array.from(new Set([...notasFiscais, ...adicionadas]));
+    setNotasFiscais(atualizadas);
+    if (valorBruto === undefined) {
+      setNovaNotaInput('');
+    }
+  };
+
+  const removerNotaFiscal = (notaAlvo: string) => {
+    setNotasFiscais((prev) => prev.filter((n) => n !== notaAlvo));
+  };
+
   const handleRestaurarModelo = () => {
+    const pendentesNoInput = parseListaNotas(novaNotaInput);
+    const notasEfetivas = Array.from(new Set([...notasFiscais, ...pendentesNoInput]));
     setTextoAtesto(
       montarTextoPadraoAtesto({
         contrato,
-        documentoFiscal: documentoFiscal.trim() || medicao.notaFiscal?.numero || 'A INFORMAR',
+        notasFiscais: notasEfetivas,
         periodoReferencia: periodoReferencia.trim() || medicao.competencia,
         processoGefispag: processoGefispag.trim(),
       })
     );
-    pushToast('info', 'Texto padrão CAERN / RILCC restaurado.');
+    pushToast('info', 'Texto padrão CAERN / RILCC restaurado com as notas fiscais.');
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const pendentesNoInput = parseListaNotas(novaNotaInput);
+    const notasFinais = Array.from(new Set([...notasFiscais, ...pendentesNoInput]));
+    if (pendentesNoInput.length > 0) {
+      setNotasFiscais(notasFinais);
+      setNovaNotaInput('');
+    }
+
+    const documentoFiscalConsolidado = notasFinais.join(', ');
+
     const dadosAtesto: AtestoMedicao = {
       medicaoId: medicao.id,
       unidadeGestora: unidadeGestora.trim(),
-      documentoFiscal: documentoFiscal.trim(),
+      documentoFiscal: documentoFiscalConsolidado,
+      documentosFiscais: notasFinais,
       periodoReferencia: periodoReferencia.trim(),
       processoGefispag: processoGefispag.trim(),
       referenciaProcesso: referenciaProcesso.trim(),
@@ -273,17 +341,56 @@ export default function AtestoTab({
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md"
             />
           </div>
+
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
-              Nº Nota Fiscal / Fatura / Recibo
+              Nºs Notas Fiscais / Faturas / Recibos
             </label>
-            <input
-              value={documentoFiscal}
-              onChange={(e) => setDocumentoFiscal(e.target.value)}
-              placeholder="Ex: 45428056"
-              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                value={novaNotaInput}
+                onChange={(e) => setNovaNotaInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ',') {
+                    e.preventDefault();
+                    adicionarNotasDoInput();
+                  }
+                }}
+                placeholder="Ex: 45428056, 45428099"
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
+              />
+              <button
+                type="button"
+                onClick={() => adicionarNotasDoInput()}
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 shrink-0"
+                title="Adicionar nota fiscal"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add</span>
+              </button>
+            </div>
+            {notasFiscais.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {notasFiscais.map((nota) => (
+                  <span
+                    key={nota}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-800 border border-slate-300 rounded"
+                  >
+                    <span>{nota}</span>
+                    <button
+                      type="button"
+                      onClick={() => removerNotaFiscal(nota)}
+                      className="text-slate-500 hover:text-red-600"
+                      aria-label={`Remover nota ${nota}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
+
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
               Período / Competência
@@ -295,6 +402,7 @@ export default function AtestoTab({
               className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
             />
           </div>
+
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
               Nº Processo GEFISPAG
@@ -306,6 +414,7 @@ export default function AtestoTab({
               className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md"
             />
           </div>
+
           <div className="sm:col-span-2">
             <label className="block text-xs font-medium text-slate-600 mb-1">
               Referência do Processo / SEI
