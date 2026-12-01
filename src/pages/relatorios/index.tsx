@@ -20,18 +20,20 @@ import {
   obterEmailsFiscaisEGestor,
 } from '../../services/relatorioEmailService';
 import { useFiscalStore } from '../../store/useFiscalStore';
-import type {
-  AvaliacaoDesempenho,
-  Garantia,
-  ProcessoPagamentoGEFISPAG,
-  TermoRecebimento,
-} from '../../types';
+import type { AvaliacaoDesempenho } from '../../types';
 import {
   calcularSaldoContrato,
   calcularScoreContratada,
   formatCurrencyBR,
   formatDateBR,
 } from '../../utils/engineering';
+
+interface AvaliacaoComContexto extends AvaliacaoDesempenho {
+  id: string;
+  contratoId: string;
+  medicaoNumero?: number;
+  competencia?: string;
+}
 
 export default function RelatoriosPage() {
   const { db, selectedContratoId, addAssinaturaEntidade, removeAssinaturaEntidade, pushToast } =
@@ -45,8 +47,6 @@ export default function RelatoriosPage() {
   const [termoSelecionadoId, setTermoSelecionadoId] = useState<string>('');
   const [fichaContratoId, setFichaContratoId] = useState<string>('');
   const [avaliacaoSelecionadaId, setAvaliacaoSelecionadaId] = useState<string>('');
-
-  const dbAny = db as unknown as Record<string, unknown>;
 
   const contratos = db.contratos.filter(
     (c) => selectedContratoId === 'ALL' || c.id === selectedContratoId
@@ -62,36 +62,37 @@ export default function RelatoriosPage() {
     [db.diarios, ctrIds]
   );
 
-  const processosGefispag = useMemo(() => {
-    const lista =
-      (Array.isArray(dbAny.processosGefispag) ? dbAny.processosGefispag : null) ??
-      (Array.isArray(dbAny.gefispag) ? dbAny.gefispag : []);
-    return (lista as ProcessoPagamentoGEFISPAG[]).filter((p) => ctrIds.has(p.contratoId));
-  }, [dbAny, ctrIds]);
+  const processosGefispag = useMemo(
+    () => (db.processosGefispag ?? []).filter((p) => ctrIds.has(p.contratoId)),
+    [db.processosGefispag, ctrIds]
+  );
 
-  const termosRecebimento = useMemo(() => {
-    const lista =
-      (Array.isArray(dbAny.termosRecebimento) ? dbAny.termosRecebimento : null) ??
-      (Array.isArray(dbAny.termos) ? dbAny.termos : []);
-    return (lista as TermoRecebimento[]).filter((t) => ctrIds.has(t.contratoId));
-  }, [dbAny, ctrIds]);
-
-  const avaliacoesDisponiveis = useMemo(() => {
-    const lista =
-      (Array.isArray(dbAny.avaliacoes) ? dbAny.avaliacoes : null) ??
-      (Array.isArray(dbAny.avaliacoesDesempenho) ? dbAny.avaliacoesDesempenho : []);
-    return (lista as AvaliacaoDesempenho[]).filter((av) => ctrIds.has(av.contratoId));
-  }, [dbAny, ctrIds]);
-
-  const garantiasTodas = useMemo(
-    () => (Array.isArray(dbAny.garantias) ? (dbAny.garantias as Garantia[]) : []),
-    [dbAny]
+  const termosRecebimento = useMemo(
+    () => (db.recebimentos ?? []).filter((t) => ctrIds.has(t.contratoId)),
+    [db.recebimentos, ctrIds]
   );
 
   const medicoesDisponiveis = useMemo(
     () => db.medicoes.filter((m) => ctrIds.has(m.contratoId)),
     [db.medicoes, ctrIds]
   );
+
+  const avaliacoesDisponiveis = useMemo<AvaliacaoComContexto[]>(() => {
+    const lista: AvaliacaoComContexto[] = [];
+    for (const m of medicoesDisponiveis) {
+      if (m.avaliacaoDesempenho) {
+        lista.push({
+          ...m.avaliacaoDesempenho,
+          id: `av-${m.id}`,
+          contratoId: m.contratoId,
+          medicaoId: m.avaliacaoDesempenho.medicaoId || m.id,
+          medicaoNumero: m.numero,
+          competencia: m.competencia,
+        });
+      }
+    }
+    return lista;
+  }, [medicoesDisponiveis]);
 
   useEffect(() => {
     if (medicoesDisponiveis.length === 0) {
@@ -407,7 +408,7 @@ export default function RelatoriosPage() {
       await gerarPdfFichaContrato({
         contrato,
         aditivos: db.aditivos.filter((a) => a.contratoId === contrato.id),
-        garantias: garantiasTodas.filter((g) => g.contratoId === contrato.id),
+        garantias: (db.garantias ?? []).filter((g) => g.contratoId === contrato.id),
         medicoes: db.medicoes.filter((m) => m.contratoId === contrato.id),
         ncs: db.naoConformidades.filter((n) => n.contratoId === contrato.id),
         config: db.configuracoes,
@@ -798,9 +799,13 @@ export default function RelatoriosPage() {
               ) : (
                 avaliacoesDisponiveis.map((av) => {
                   const ctr = db.contratos.find((c) => c.id === av.contratoId);
+                  const medLabel = av.medicaoNumero ? `Medição Nº ${av.medicaoNumero}` : 'Medição';
+                  const dataLabel = av.atualizadoEm ? ` · ${formatDateBR(av.atualizadoEm)}` : '';
                   return (
                     <option key={av.id} value={av.id}>
-                      {ctr ? `Ctr ${ctr.numero} · ` : ''}Avaliação {formatDateBR(av.dataAvaliacao)}
+                      {ctr ? `Ctr ${ctr.numero} · ` : ''}
+                      {medLabel}
+                      {dataLabel}
                     </option>
                   );
                 })
