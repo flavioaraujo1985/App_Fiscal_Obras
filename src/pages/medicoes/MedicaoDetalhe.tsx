@@ -1,4 +1,4 @@
-import { ArrowLeft, Edit3, FileDown, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Edit3, FileDown, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import ConfirmDialog from '../../components/ConfirmDialog';
@@ -8,18 +8,19 @@ import { gerarPdfBoletimMedicao } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { StatusMedicao } from '../../types';
 import { formatCurrencyBR } from '../../utils/engineering';
+import ProcessoPagamento from '../gefispag/ProcessoPagamento';
 import AtestoTab from './AtestoTab';
 import ItensMedicao from './ItensMedicao';
 import MemoriaCalculo from './MemoriaCalculo';
 import ParecerFiscal from './ParecerFiscal';
 import ResumoMedicao from './ResumoMedicao';
 
-type MedicaoTab = 'RESUMO' | 'ITENS' | 'MEMORIA' | 'PARECER' | 'ATESTO';
+type MedicaoTab = 'RESUMO' | 'ITENS' | 'MEMORIA' | 'PARECER' | 'ATESTO' | 'GEFISPAG';
 
 export default function MedicaoDetalhe() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { db, updateMedicao, deleteMedicao, pushToast } = useFiscalStore();
+  const { db, updateMedicao, deleteMedicao, criarProcessoGefispag, pushToast } = useFiscalStore();
   const medicao = db.medicoes.find((m) => m.id === id);
   const contrato = medicao ? db.contratos.find((c) => c.id === medicao.contratoId) : undefined;
 
@@ -34,6 +35,8 @@ export default function MedicaoDetalhe() {
   const [editDataInicio, setEditDataInicio] = useState('');
   const [editDataFim, setEditDataFim] = useState('');
   const [editStatus, setEditStatus] = useState<StatusMedicao>('RASCUNHO');
+  const [nfAutuacao, setNfAutuacao] = useState('NF-e 000.420.001');
+  const [autuandoGefispag, setAutuandoGefispag] = useState(false);
 
   if (!medicao || !contrato) {
     return (
@@ -50,6 +53,7 @@ export default function MedicaoDetalhe() {
     );
   }
 
+  const processoGefispag = db.processosGefispag.find((p) => p.medicaoId === medicao.id);
   const acumuladoPercent = medicaoService.percentualAcumuladoContrato(contrato, db.medicoes);
 
   const handleGerarPdf = async () => {
@@ -64,6 +68,17 @@ export default function MedicaoDetalhe() {
       pushToast('success', 'Boletim de Medição exportado em PDF e salvo no dispositivo.');
     } finally {
       setGerandoPdf(false);
+    }
+  };
+
+  const handleAutuarNaMedicao = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAutuandoGefispag(true);
+    try {
+      await criarProcessoGefispag(medicao.id, nfAutuacao.trim() || 'NF-e A INFORMAR');
+      pushToast('success', 'Processo GEFISPAG autuado para esta medição.');
+    } finally {
+      setAutuandoGefispag(false);
     }
   };
 
@@ -159,6 +174,7 @@ export default function MedicaoDetalhe() {
             { key: 'MEMORIA' as const, label: `Memória de Cálculo (${medicao.memoriasCalculo.length})` },
             { key: 'PARECER' as const, label: 'Parecer Fiscal' },
             { key: 'ATESTO' as const, label: 'Atesto' },
+            { key: 'GEFISPAG' as const, label: 'GEFISPAG' },
           ].map((t) => (
             <button
               key={t.key}
@@ -187,6 +203,38 @@ export default function MedicaoDetalhe() {
       {tab === 'MEMORIA' && <MemoriaCalculo medicao={medicao} />}
       {tab === 'PARECER' && <ParecerFiscal medicao={medicao} />}
       {tab === 'ATESTO' && <AtestoTab medicao={medicao} contrato={contrato} />}
+      {tab === 'GEFISPAG' && (
+        processoGefispag ? (
+          <ProcessoPagamento processo={processoGefispag} contrato={contrato} />
+        ) : (
+          <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Processo GEFISPAG — Boletim nº {medicao.numero.toString().padStart(2, '0')}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Esta medição ainda não possui processo GEFISPAG autuado. Informe a NF-e para autuar diretamente.
+              </p>
+            </div>
+            <form onSubmit={handleAutuarNaMedicao} className="flex flex-wrap items-center gap-2">
+              <input
+                value={nfAutuacao}
+                onChange={(e) => setNfAutuacao(e.target.value)}
+                placeholder="Nº NF-e"
+                className="px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-md w-44"
+              />
+              <button
+                type="submit"
+                disabled={autuandoGefispag}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{autuandoGefispag ? 'Autuando...' : 'Autuar Processo GEFISPAG'}</span>
+              </button>
+            </form>
+          </div>
+        )
+      )}
 
       <ConfirmDialog
         open={confirmExcluirOpen}
