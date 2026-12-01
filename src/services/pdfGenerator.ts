@@ -89,6 +89,15 @@ function latLngToWorldPixel(lat: number, lng: number, zoom: number): { x: number
   return { x, y };
 }
 
+function worldPixelToLatLng(x: number, y: number, zoom: number): { lat: number; lng: number } {
+  const tileSize = 256;
+  const scale = tileSize * Math.pow(2, zoom);
+  const lng = (x / scale) * 360 - 180;
+  const n = Math.PI - (2 * Math.PI * y) / scale;
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  return { lat, lng };
+}
+
 function escolherZoomOsm(
   minLat: number,
   maxLat: number,
@@ -105,7 +114,7 @@ function escolherZoomOsm(
     const p2 = latLngToWorldPixel(safeMinLat, maxLng, z);
     const spanX = Math.abs(p2.x - p1.x);
     const spanY = Math.abs(p2.y - p1.y);
-    if (spanX <= targetW * 0.72 && spanY <= targetH * 0.72) {
+    if (spanX <= targetW * 0.65 && spanY <= targetH * 0.65) {
       return z;
     }
   }
@@ -164,14 +173,14 @@ async function gerarImagemMapaPontosGps(
   if (pontos.length === 0) return null;
 
   const width = 1200;
-  const height = 540;
+  const height = 560;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  const padLeft = 78;
+  const padLeft = 82;
   const padRight = 28;
   const padTop = 44;
   const padBottom = 56;
@@ -206,35 +215,52 @@ async function gerarImagemMapaPontosGps(
   );
 
   const centerWorld = latLngToWorldPixel(midLat, midLng, zoom);
-  const marginFactor = 1.25;
-  const boundMinLng = midLng - (spanLng * marginFactor) / 2;
-  const boundMaxLng = midLng + (spanLng * marginFactor) / 2;
-  const boundMinLat = midLat - (spanLat * marginFactor) / 2;
-  const boundMaxLat = midLat + (spanLat * marginFactor) / 2;
+  const ptWorldCoords = pontos.map((p) => latLngToWorldPixel(p.latitude, p.longitude, zoom));
 
-  const topLeftWorld = latLngToWorldPixel(boundMaxLat, boundMinLng, zoom);
-  const bottomRightWorld = latLngToWorldPixel(boundMinLat, boundMaxLng, zoom);
+  let minWX = ptWorldCoords[0].x;
+  let maxWX = ptWorldCoords[0].x;
+  let minWY = ptWorldCoords[0].y;
+  let maxWY = ptWorldCoords[0].y;
 
-  const worldSpanX = Math.max(bottomRightWorld.x - topLeftWorld.x, 1);
-  const worldSpanY = Math.max(bottomRightWorld.y - topLeftWorld.y, 1);
-  const pxPerWorldX = plotW / worldSpanX;
-  const pxPerWorldY = plotH / worldSpanY;
+  for (const pw of ptWorldCoords) {
+    if (pw.x < minWX) minWX = pw.x;
+    if (pw.x > maxWX) maxWX = pw.x;
+    if (pw.y < minWY) minWY = pw.y;
+    if (pw.y > maxWY) maxWY = pw.y;
+  }
+
+  // Garante folga mínima em pixels de mundo ao redor dos pontos mantendo proporção 1:1
+  const minWorldSpan = 260;
+  const dataSpanW = Math.max(maxWX - minWX, minWorldSpan) * 1.45;
+  const dataSpanH = Math.max(maxWY - minWY, minWorldSpan) * 1.45;
+
+  // Escala uniforme (isotrópica) para não esticar o mapa nem os tiles
+  const pxPerWorld = Math.min(plotW / dataSpanW, plotH / dataSpanH);
+  const visibleWorldW = plotW / pxPerWorld;
+  const visibleWorldH = plotH / pxPerWorld;
+
+  const topLeftWorld = {
+    x: centerWorld.x - visibleWorldW / 2,
+    y: centerWorld.y - visibleWorldH / 2,
+  };
+  const bottomRightWorld = {
+    x: centerWorld.x + visibleWorldW / 2,
+    y: centerWorld.y + visibleWorldH / 2,
+  };
+
+  const boundTopLeft = worldPixelToLatLng(topLeftWorld.x, topLeftWorld.y, zoom);
+  const boundBottomRight = worldPixelToLatLng(bottomRightWorld.x, bottomRightWorld.y, zoom);
 
   const toCanvasFromWorld = (wx: number, wy: number) => ({
-    x: padLeft + (wx - topLeftWorld.x) * pxPerWorldX,
-    y: padTop + (wy - topLeftWorld.y) * pxPerWorldY,
+    x: padLeft + (wx - topLeftWorld.x) * pxPerWorld,
+    y: padTop + (wy - topLeftWorld.y) * pxPerWorld,
   });
 
-  const toX = (lng: number) => {
-    const p = latLngToWorldPixel(midLat, lng, zoom);
-    return padLeft + (p.x - topLeftWorld.x) * pxPerWorldX;
-  };
-  const toY = (lat: number) => {
-    const p = latLngToWorldPixel(lat, midLng, zoom);
-    return padTop + (p.y - topLeftWorld.y) * pxPerWorldY;
+  const toCanvasFromLatLng = (lat: number, lng: number) => {
+    const pw = latLngToWorldPixel(lat, lng, zoom);
+    return toCanvasFromWorld(pw.x, pw.y);
   };
 
-  // Fundo do mapa
   ctx.fillStyle = '#F1F5F9';
   ctx.fillRect(0, 0, width, height);
 
@@ -271,8 +297,8 @@ async function gerarImagemMapaPontosGps(
     const wStartX = task.tx * tileSize;
     const wStartY = task.ty * tileSize;
     const cPos = toCanvasFromWorld(wStartX, wStartY);
-    const cW = tileSize * pxPerWorldX;
-    const cH = tileSize * pxPerWorldY;
+    const cW = tileSize * pxPerWorld;
+    const cH = tileSize * pxPerWorld;
 
     if (img) {
       tilesCarregados += 1;
@@ -293,15 +319,16 @@ async function gerarImagemMapaPontosGps(
 
   ctx.restore();
 
-  // Grade interna e rótulos de coordenadas
+  // Grade interna e rótulos de coordenadas proporcionais à área visível real
   const linhasGrade = 5;
-  ctx.font = '600 13px monospace';
+  ctx.font = '600 12.5px monospace';
   ctx.textBaseline = 'middle';
 
   for (let i = 0; i <= linhasGrade; i += 1) {
     const frac = i / linhasGrade;
     const gy = padTop + frac * plotH;
-    const latVal = boundMaxLat - frac * (boundMaxLat - boundMinLat);
+    const wy = topLeftWorld.y + frac * visibleWorldH;
+    const latVal = worldPixelToLatLng(centerWorld.x, wy, zoom).lat;
 
     ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
     ctx.lineWidth = 1;
@@ -319,7 +346,8 @@ async function gerarImagemMapaPontosGps(
   for (let j = 0; j <= linhasGrade; j += 1) {
     const frac = j / linhasGrade;
     const gx = padLeft + frac * plotW;
-    const lngVal = boundMinLng + frac * (boundMaxLng - boundMinLng);
+    const wx = topLeftWorld.x + frac * visibleWorldW;
+    const lngVal = worldPixelToLatLng(wx, centerWorld.y, zoom).lng;
 
     ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
     ctx.lineWidth = 1;
@@ -348,6 +376,37 @@ async function gerarImagemMapaPontosGps(
     20
   );
 
+  // Barra de escala gráfica proporcional em metros na latitude média
+  const metrosPorPixel =
+    (156543.03392 * Math.cos((midLat * Math.PI) / 180)) / (Math.pow(2, zoom) * pxPerWorld);
+  const escalaAlvoMetros = [20, 50, 100, 200, 500, 1000, 2000].reduce((prev, curr) => {
+    const pxCurr = curr / Math.max(metrosPorPixel, 0.001);
+    const pxPrev = prev / Math.max(metrosPorPixel, 0.001);
+    return Math.abs(pxCurr - 140) < Math.abs(pxPrev - 140) ? curr : prev;
+  });
+  const escalaLarguraPx = Math.max(40, Math.min(260, escalaAlvoMetros / Math.max(metrosPorPixel, 0.001)));
+  const scaleBarX = padLeft + 14;
+  const scaleBarY = padTop + plotH - 18;
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.fillRect(scaleBarX - 6, scaleBarY - 18, escalaLarguraPx + 12, 24);
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(scaleBarX, scaleBarY - 5);
+  ctx.lineTo(scaleBarX, scaleBarY);
+  ctx.lineTo(scaleBarX + escalaLarguraPx, scaleBarY);
+  ctx.lineTo(scaleBarX + escalaLarguraPx, scaleBarY - 5);
+  ctx.stroke();
+
+  ctx.fillStyle = '#0F172A';
+  ctx.font = 'bold 11.5px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  const rotuloEscala =
+    escalaAlvoMetros >= 1000 ? `${escalaAlvoMetros / 1000} km` : `${escalaAlvoMetros} m`;
+  ctx.fillText(rotuloEscala, scaleBarX + escalaLarguraPx / 2, scaleBarY - 2);
+
   // Seta Norte (N)
   const northX = padLeft + plotW - 24;
   const northY = padTop + 26;
@@ -362,6 +421,7 @@ async function gerarImagemMapaPontosGps(
   ctx.fillStyle = '#004A8F';
   ctx.font = 'bold 13px sans-serif';
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillText('N', northX, northY - 2);
   ctx.beginPath();
   ctx.moveTo(northX, northY - 12);
@@ -377,10 +437,9 @@ async function gerarImagemMapaPontosGps(
     ctx.setLineDash([7, 5]);
     ctx.beginPath();
     pontos.forEach((p, idx) => {
-      const px = toX(p.longitude);
-      const py = toY(p.latitude);
-      if (idx === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      const pos = toCanvasFromLatLng(p.latitude, p.longitude);
+      if (idx === 0) ctx.moveTo(pos.x, pos.y);
+      else ctx.lineTo(pos.x, pos.y);
     });
     ctx.stroke();
     ctx.setLineDash([]);
@@ -388,20 +447,19 @@ async function gerarImagemMapaPontosGps(
 
   // Marcadores numerados de cada foto
   pontos.forEach((p, idx) => {
-    const px = toX(p.longitude);
-    const py = toY(p.latitude);
+    const pos = toCanvasFromLatLng(p.latitude, p.longitude);
     const radius = 15;
 
     ctx.fillStyle = 'rgba(0, 74, 143, 0.22)';
     ctx.beginPath();
-    ctx.arc(px, py, radius + 5, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, radius + 5, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#004A8F';
     ctx.strokeStyle = '#FFFFFF';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(px, py, radius, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
@@ -409,7 +467,7 @@ async function gerarImagemMapaPontosGps(
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(p.rotulo, px, py + 0.5);
+    ctx.fillText(p.rotulo, pos.x, pos.y + 0.5);
 
     const labelText = `F${p.rotulo}`;
     const offsetX = idx % 2 === 0 ? 19 : -19;
@@ -418,22 +476,22 @@ async function gerarImagemMapaPontosGps(
     ctx.font = 'bold 12px monospace';
     ctx.textAlign = offsetX > 0 ? 'left' : 'right';
     const textW = ctx.measureText(labelText).width;
-    const boxX = offsetX > 0 ? px + offsetX - 2 : px + offsetX - textW - 2;
-    const boxY = py + offsetY - 7;
+    const boxX = offsetX > 0 ? pos.x + offsetX - 2 : pos.x + offsetX - textW - 2;
+    const boxY = pos.y + offsetY - 7;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
     ctx.fillRect(boxX, boxY, textW + 4, 14);
 
     ctx.fillStyle = '#0F172A';
-    ctx.fillText(labelText, px + offsetX, py + offsetY);
+    ctx.fillText(labelText, pos.x + offsetX, pos.y + offsetY);
   });
 
-  // Atribuição OpenStreetMap e legenda inferior
+  // Atribuição OpenStreetMap e enquadramento real
   ctx.fillStyle = '#475569';
   ctx.font = '12px sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    'Fonte do mapa: © OpenStreetMap contributors · Coordenadas em graus decimais (WGS84).',
+    `© OpenStreetMap contributors · WGS84 (${boundBottomRight.lat.toFixed(4)}..${boundTopLeft.lat.toFixed(4)}, ${boundTopLeft.lng.toFixed(4)}..${boundBottomRight.lng.toFixed(4)})`,
     padLeft,
     height - 14
   );
@@ -454,9 +512,11 @@ async function drawMapaPontosGpsBlock(
   if (!mapa) return startY;
 
   let y = startY + 8;
-  const blocoMapaAltura = 88;
+  const imgX = 14;
+  const imgW = 182;
+  const imgH = (imgW * 560) / 1200;
 
-  if (y + blocoMapaAltura + 18 > maxContentY) {
+  if (y + imgH + 10 > maxContentY) {
     doc.addPage();
     y = 20;
   }
@@ -471,33 +531,11 @@ async function drawMapaPontosGpsBlock(
   );
   y += 4;
 
-  const imgX = 14;
-  const imgW = 182;
-  const imgH = (imgW * 540) / 1200;
-
   doc.setDrawColor(203, 213, 225);
   doc.roundedRect(imgX, y, imgW, imgH, 2, 2, 'S');
   doc.addImage(mapa.dataUrl, 'PNG', imgX + 0.5, y + 0.5, imgW - 1, imgH - 1);
 
-  y += imgH + 4;
-
-  autoTable(doc, {
-    startY: y,
-    margin: { bottom: 297 - maxContentY },
-    theme: 'grid',
-    styles: { fontSize: 7.8, cellPadding: 1.8 },
-    headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
-    head: [['Ponto', 'Categoria / Etapa', 'Latitude', 'Longitude', 'Data / Hora']],
-    body: mapa.pontos.map((p) => [
-      `Foto ${p.rotulo}`,
-      p.categoria,
-      p.latitude.toFixed(6),
-      p.longitude.toFixed(6),
-      formatDateTimeBR(p.dataHora),
-    ]),
-  });
-
-  return getLastTableY(doc, y + 16);
+  return y + imgH + 4;
 }
 
 function ordenarParalisacoesPdf(lista: RegistroParalisacao[]): RegistroParalisacao[] {
