@@ -1,12 +1,29 @@
-import { CheckCircle2, Edit, FileCheck2, FileDown, Plus, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Edit, FileCheck2, FileDown, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import StatusTag from '../../components/StatusTag';
 import { gerarPdfTermoRecebimento } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
-import type { TermoRecebimento } from '../../types';
+import type { Contrato, TermoRecebimento } from '../../types';
 import { formatDateBR, podePagar } from '../../utils/engineering';
+
+function montarTextoPadraoRecebimento(contrato?: Contrato): string {
+  const objetoTexto = contrato?.objeto ? contrato.objeto.toUpperCase() : '[OBJETO DO CONTRATO]';
+  const numeroContrato = contrato?.numero ?? '[NÚMERO DO CONTRATO]';
+  const contratadaTexto = contrato?.contratada
+    ? contrato.contratada.toUpperCase()
+    : '[EMPRESA CONTRATADA]';
+  const processoTexto = contrato?.processo
+    ? ` (Processo de referência: ${contrato.processo})`
+    : '';
+
+  return [
+    `Considerando as disposições contidas no Regulamento Interno de Licitações, Contratos e Convênios (RILCC), em seu Art. 194, segundo o qual, executado o contrato, o seu objeto deverá ser recebido nas condições estabelecidas no manual de fiscalização de obras e serviços de engenharia, a COMPANHIA DE ÁGUAS E ESGOTOS DO RIO GRANDE DO NORTE, após vistoriar a EXECUÇÃO DOS SERVIÇOS DE ENGENHARIA REFERENTES À ${objetoTexto}, conforme condições, quantidades e exigências estabelecidas no Termo de Referência, objeto do contrato ${numeroContrato}${processoTexto}, a cargo da empresa ${contratadaTexto}, constatou que os elementos/serviços vistoriados foram executados em consonância com as exigências contratuais, estando em condições de recebimento provisório a partir desta data.`,
+    '',
+    'Saliente-se as disposições contidas no RILCC, em seu Art. 194, §1º, segundo o qual estabelece que o recebimento provisório ou definitivo não exclui a responsabilidade civil da empresa contratada, principalmente quanto à solidez e segurança da obra ou do serviço, nem ético-profissional pela perfeita execução nos limites estabelecidos pelo Código Civil Brasileiro e pelo contrato, sendo obrigada a reparar, corrigir, remover, reconstruir ou substituir, às suas expensas, no total ou em parte, o objeto do contrato em que se verificarem vícios, defeitos ou incorreções resultantes da execução ou de materiais empregados.',
+  ].join('\n');
+}
 
 export default function RecebimentoPage() {
   const {
@@ -21,17 +38,19 @@ export default function RecebimentoPage() {
     pushToast,
   } = useFiscalStore();
 
-  const [contratoId, setContratoId] = useState(
-    selectedContratoId !== 'ALL' ? selectedContratoId : db.contratos[0]?.id ?? ''
-  );
-  const [tipo, setTipo] = useState<'PROVISORIO' | 'DEFINITIVO'>('PROVISORIO');
+  const contratoInicialId =
+    selectedContratoId !== 'ALL' ? selectedContratoId : db.contratos[0]?.id ?? '';
+  const contratoInicial = db.contratos.find((c) => c.id === contratoInicialId);
+
+  const [contratoId, setContratoId] = useState(contratoInicialId);
+  const [tipo, setTipo] = useState<'PROVISORIO'>('PROVISORIO');
   const [representante, setRepresentante] = useState('Eng. Responsável Técnico da Contratada');
-  const [observacoes, setObservacoes] = useState(
-    'Obra vistoriada e recebida em conformidade com o projeto executivo e especificações técnicas.'
+  const [observacoes, setObservacoes] = useState(() =>
+    montarTextoPadraoRecebimento(contratoInicial)
   );
 
   const [editingTermo, setEditingTermo] = useState<TermoRecebimento | null>(null);
-  const [editTipo, setEditTipo] = useState<'PROVISORIO' | 'DEFINITIVO'>('PROVISORIO');
+  const [editTipo, setEditTipo] = useState<'PROVISORIO'>('PROVISORIO');
   const [editNumero, setEditNumero] = useState('');
   const [editDataEmissao, setEditDataEmissao] = useState('');
   const [editFiscal, setEditFiscal] = useState('');
@@ -48,24 +67,28 @@ export default function RecebimentoPage() {
   const ncsContrato = db.naoConformidades.filter((nc) => nc.contratoId === contratoId);
   const semPendenciasNC = podePagar(ncsContrato);
 
+  const handleChangeContrato = (novoContratoId: string) => {
+    setContratoId(novoContratoId);
+    const novoContrato = db.contratos.find((c) => c.id === novoContratoId);
+    setObservacoes(montarTextoPadraoRecebimento(novoContrato));
+  };
+
+  const handleRestaurarModelo = () => {
+    const contratoAtual = db.contratos.find((c) => c.id === contratoId);
+    setObservacoes(montarTextoPadraoRecebimento(contratoAtual));
+    pushToast('info', 'Texto padrão CAERN / Art. 194 RILCC restaurado.');
+  };
+
   const handleEmitir = async (e: React.FormEvent) => {
     e.preventDefault();
     const contrato = db.contratos.find((c) => c.id === contratoId);
     if (!contrato) return;
-    if (!semPendenciasNC && tipo === 'DEFINITIVO') {
-      pushToast(
-        'error',
-        'Não é possível emitir Termo Definitivo com Não Conformidades abertas.'
-      );
-      return;
-    }
 
-    const prefix = tipo === 'PROVISORIO' ? 'TRP' : 'TRD';
     const seq = (db.recebimentos.length + 8).toString().padStart(3, '0');
     await addRecebimento({
       contratoId,
-      tipo,
-      numero: `${prefix}-2026/${seq}`,
+      tipo: 'PROVISORIO',
+      numero: `TRP-2026/${seq}`,
       dataEmissao: new Date().toISOString().slice(0, 10),
       fiscalResponsavel: contrato.fiscal,
       gestorResponsavel: contrato.gestor,
@@ -77,7 +100,7 @@ export default function RecebimentoPage() {
 
   const openEdit = (rec: TermoRecebimento) => {
     setEditingTermo(rec);
-    setEditTipo(rec.tipo);
+    setEditTipo('PROVISORIO');
     setEditNumero(rec.numero);
     setEditDataEmissao(rec.dataEmissao);
     setEditFiscal(rec.fiscalResponsavel);
@@ -107,10 +130,10 @@ export default function RecebimentoPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-          Recebimento Provisório e Definitivo
+          Recebimento Provisório
         </h1>
         <p className="text-sm text-slate-500 mt-0.5">
-          Emissão de termos de recebimento de obra conforme Art. 140 da Lei nº 14.133/2021.
+          Emissão de termos de recebimento provisório de obra conforme Art. 194 do RILCC / CAERN.
         </p>
       </div>
 
@@ -133,7 +156,7 @@ export default function RecebimentoPage() {
             <label className="block text-xs text-slate-500 mb-1">Contrato</label>
             <select
               value={contratoId}
-              onChange={(e) => setContratoId(e.target.value)}
+              onChange={(e) => handleChangeContrato(e.target.value)}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
             >
               {db.contratos.map((c) => (
@@ -147,11 +170,10 @@ export default function RecebimentoPage() {
             <label className="block text-xs text-slate-500 mb-1">Tipo de Termo</label>
             <select
               value={tipo}
-              onChange={(e) => setTipo(e.target.value as 'PROVISORIO' | 'DEFINITIVO')}
+              onChange={(e) => setTipo(e.target.value as 'PROVISORIO')}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
             >
               <option value="PROVISORIO">Termo de Recebimento Provisório</option>
-              <option value="DEFINITIVO">Termo de Recebimento Definitivo</option>
             </select>
           </div>
           <div>
@@ -166,12 +188,24 @@ export default function RecebimentoPage() {
         </div>
 
         <div>
-          <label className="block text-xs text-slate-500 mb-1">Parecer & Observações</label>
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-xs text-slate-500">
+              Parecer & Observações (Padrão CAERN / Art. 194 RILCC)
+            </label>
+            <button
+              type="button"
+              onClick={handleRestaurarModelo}
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#004A8F] hover:underline"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Restaurar Modelo</span>
+            </button>
+          </div>
           <textarea
-            rows={2}
+            rows={8}
             value={observacoes}
             onChange={(e) => setObservacoes(e.target.value)}
-            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
           />
         </div>
 
@@ -196,10 +230,7 @@ export default function RecebimentoPage() {
                   <div className="flex items-center gap-2">
                     <FileCheck2 className="w-4 h-4 text-[#004A8F]" />
                     <span className="font-mono font-bold text-slate-900">{rec.numero}</span>
-                    <StatusTag
-                      label={rec.tipo === 'PROVISORIO' ? 'Provisório' : 'Definitivo'}
-                      tone={rec.tipo === 'DEFINITIVO' ? 'success' : 'info'}
-                    />
+                    <StatusTag label="Provisório" tone="info" />
                     <StatusTag
                       label={rec.status}
                       tone={rec.status === 'ASSINADO' ? 'success' : 'warning'}
@@ -260,7 +291,7 @@ export default function RecebimentoPage() {
                 </div>
               </div>
 
-              <p className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded p-3">
+              <p className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded p-3 whitespace-pre-line">
                 {rec.observacoes}
               </p>
 
@@ -322,11 +353,10 @@ export default function RecebimentoPage() {
                 <label className="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
                 <select
                   value={editTipo}
-                  onChange={(e) => setEditTipo(e.target.value as 'PROVISORIO' | 'DEFINITIVO')}
+                  onChange={(e) => setEditTipo(e.target.value as 'PROVISORIO')}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
                 >
                   <option value="PROVISORIO">Provisório</option>
-                  <option value="DEFINITIVO">Definitivo</option>
                 </select>
               </div>
               <div>
@@ -404,10 +434,10 @@ export default function RecebimentoPage() {
               </label>
               <textarea
                 required
-                rows={3}
+                rows={5}
                 value={editObservacoes}
                 onChange={(e) => setEditObservacoes(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
               />
             </div>
 
