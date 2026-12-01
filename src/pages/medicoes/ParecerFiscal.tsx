@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type {
@@ -42,16 +42,23 @@ function lerArrayStorage<T>(chave: string): T[] {
   }
 }
 
-function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
+function ehPapelFiscal(papel?: string, cargo?: string): boolean {
+  const papelNorm = (papel ?? '').trim().toUpperCase();
+  if (papelNorm === 'FISCAL_TITULAR' || papelNorm === 'FISCAL_SUBSTITUTO' || papelNorm.includes('FISCAL')) {
+    return true;
+  }
+  if (!papelNorm) {
+    return (cargo ?? '').toLowerCase().includes('fiscal');
+  }
+  return false;
+}
+
+function formatarPapelFiscal(papel?: string, cargoFallback?: string): string {
   switch (papel) {
     case 'FISCAL_TITULAR':
       return 'Fiscal Titular do Contrato';
     case 'FISCAL_SUBSTITUTO':
       return 'Fiscal Substituto do Contrato';
-    case 'GESTOR_CONTRATO':
-      return 'Gestor do Contrato';
-    case 'VISUALIZADOR':
-      return 'Visualizador';
     default:
       return cargoFallback || 'Fiscal do Contrato';
   }
@@ -75,6 +82,66 @@ export default function ParecerFiscal({ medicao }: { medicao: Medicao }) {
     medicao.parecerFiscal?.conclusao ?? 'FAVORAVEL'
   );
 
+  const fiscaisVinculados = useMemo(() => {
+    const vinculos = lerArrayStorage<VinculoContratoStorage>('fiscalobra_contrato_usuarios_v1');
+    const perfis = lerArrayStorage<PerfilUsuarioStorage>('fiscalobra_perfis_usuario_v1');
+
+    return vinculos
+      .filter((v) => {
+        const vContratoId = v.contratoId ?? v.contrato_id;
+        const papel = v.papelContrato ?? v.papel_contrato;
+        const perfil = perfis.find((p) => p.id === (v.usuarioId ?? v.usuario_id));
+        return (
+          vContratoId === medicao.contratoId &&
+          v.ativo !== false &&
+          ehPapelFiscal(papel, perfil?.cargo)
+        );
+      })
+      .map((v) => {
+        const vUsuarioId = v.usuarioId ?? v.usuario_id;
+        const perfil = perfis.find((p) => p.id === vUsuarioId);
+        const papel = v.papelContrato ?? v.papel_contrato;
+        const cargoBase = formatarPapelFiscal(papel, perfil?.cargo);
+        const portaria = v.portariaDesignacao ?? v.portaria ?? perfil?.portaria;
+        const cargoFinal = portaria ? `${cargoBase} · Portaria ${portaria}` : cargoBase;
+        const registroFinal = perfil?.registroProfissional || perfil?.matricula || undefined;
+        const nomeFinal = perfil?.nomeCompleto?.trim() || vUsuarioId || 'Fiscal Vinculado';
+
+        return {
+          id: v.id,
+          nome: nomeFinal,
+          cargo: cargoFinal,
+          registro: registroFinal,
+          papel,
+        };
+      });
+  }, [medicao.contratoId]);
+
+  const presetsFiscais = useMemo(
+    () =>
+      fiscaisVinculados.map((f, idx) => ({
+        label:
+          f.papel === 'FISCAL_SUBSTITUTO'
+            ? 'Fiscal Substituto'
+            : fiscaisVinculados.length > 1
+            ? `Fiscal ${idx + 1}`
+            : 'Fiscal',
+        nome: f.nome,
+        cargo: f.cargo,
+        registro: f.registro,
+      })),
+    [fiscaisVinculados]
+  );
+
+  const assinaturasFiscais = useMemo(() => {
+    const atuais = medicao.assinaturas ?? [];
+    if (fiscaisVinculados.length === 0) return [];
+    return atuais.filter((at) => {
+      const nomeAt = at.nome.trim().toLowerCase();
+      return fiscaisVinculados.some((f) => f.nome.trim().toLowerCase() === nomeAt);
+    });
+  }, [medicao.assinaturas, fiscaisVinculados]);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const parecer: ParecerFiscalMedicao = {
@@ -93,32 +160,13 @@ export default function ParecerFiscal({ medicao }: { medicao: Medicao }) {
   };
 
   const handlePuxarAssinaturasVinculadas = async () => {
-    const vinculos = lerArrayStorage<VinculoContratoStorage>('fiscalobra_contrato_usuarios_v1');
-    const perfis = lerArrayStorage<PerfilUsuarioStorage>('fiscalobra_perfis_usuario_v1');
-
-    const vinculosDoContrato = vinculos.filter((v) => {
-      const vContratoId = v.contratoId ?? v.contrato_id;
-      return vContratoId === medicao.contratoId && v.ativo !== false;
-    });
-
-    const candidatos: AssinaturaEletronica[] = vinculosDoContrato.map((v, idx) => {
-      const vUsuarioId = v.usuarioId ?? v.usuario_id;
-      const perfil = perfis.find((p) => p.id === vUsuarioId);
-      const papel = v.papelContrato ?? v.papel_contrato;
-      const cargoBase = formatarPapelContrato(papel, perfil?.cargo);
-      const portaria = v.portariaDesignacao ?? v.portaria ?? perfil?.portaria;
-      const cargoFinal = portaria ? `${cargoBase} · Portaria ${portaria}` : cargoBase;
-      const registroFinal = perfil?.registroProfissional || perfil?.matricula || undefined;
-      const nomeFinal = perfil?.nomeCompleto?.trim() || vUsuarioId || 'Responsável Vinculado';
-
-      return {
-        id: `sig-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-        nome: nomeFinal,
-        cargo: cargoFinal,
-        registro: registroFinal,
-        dataHora: new Date().toISOString(),
-      };
-    });
+    const candidatos: AssinaturaEletronica[] = fiscaisVinculados.map((f, idx) => ({
+      id: `sig-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      nome: f.nome,
+      cargo: f.cargo,
+      registro: f.registro,
+      dataHora: new Date().toISOString(),
+    }));
 
     const atuais = medicao.assinaturas ?? [];
     const novas = candidatos.filter((cand) => {
@@ -132,9 +180,9 @@ export default function ParecerFiscal({ medicao }: { medicao: Medicao }) {
     if (novas.length === 0) {
       pushToast(
         'info',
-        vinculosDoContrato.length === 0
-          ? `Nenhum vínculo ativo encontrado para o contrato ${medicao.contratoId}.`
-          : 'As assinaturas vinculadas deste contrato já constam na medição.'
+        fiscaisVinculados.length === 0
+          ? `Nenhum vínculo ativo de fiscal encontrado para o contrato ${contrato?.numero ?? medicao.contratoId}.`
+          : 'As assinaturas dos fiscais vinculados já constam na medição.'
       );
       return;
     }
@@ -145,7 +193,7 @@ export default function ParecerFiscal({ medicao }: { medicao: Medicao }) {
 
     pushToast(
       'success',
-      `${novas.length} assinatura(s) vinculada(s) adicionada(s).`
+      `${novas.length} assinatura(s) de fiscal(is) vinculada(s) adicionada(s).`
     );
   };
 
@@ -203,30 +251,8 @@ export default function ParecerFiscal({ medicao }: { medicao: Medicao }) {
       <AssinaturasPanel
         titulo="Assinaturas do Parecer Técnico"
         documentoRef={`PAR-${medicao.id}-${contrato?.numero ?? medicao.contratoId}`}
-        assinaturas={medicao.assinaturas ?? []}
-        presets={
-          contrato
-            ? [
-                {
-                  label: 'Fiscal',
-                  nome: contrato.fiscal,
-                  cargo: 'Fiscal do Contrato',
-                  registro: db.configuracoes.creaFiscal,
-                },
-                {
-                  label: 'Gestor',
-                  nome: contrato.gestor,
-                  cargo: 'Gestor do Contrato',
-                },
-                {
-                  label: 'Contratada',
-                  nome: contrato.contratada,
-                  cargo: 'Representante da Contratada',
-                  registro: contrato.cnpj,
-                },
-              ]
-            : []
-        }
+        assinaturas={assinaturasFiscais}
+        presets={presetsFiscais}
         onAdd={(sig) => addAssinaturaEntidade('MEDICAO', medicao.id, sig)}
         onRemove={(sigId) => removeAssinaturaEntidade('MEDICAO', medicao.id, sigId)}
         onPullLinked={handlePuxarAssinaturasVinculadas}
