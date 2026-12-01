@@ -76,7 +76,7 @@ export default function MedicaoDetalhe() {
     setAutuandoGefispag(true);
     try {
       await criarProcessoGefispag(medicao.id, nfAutuacao.trim() || 'NF-e A INFORMAR');
-      pushToast('success', 'Processo GEFISPAG autuado para esta medição.');
+      pushToast('success', 'Processo Gefispag autuado para esta medição.');
     } finally {
       setAutuandoGefispag(false);
     }
@@ -174,7 +174,7 @@ export default function MedicaoDetalhe() {
             { key: 'MEMORIA' as const, label: `Memória de Cálculo (${medicao.memoriasCalculo.length})` },
             { key: 'PARECER' as const, label: 'Parecer Fiscal' },
             { key: 'ATESTO' as const, label: 'Atesto' },
-            { key: 'GEFISPAG' as const, label: 'GEFISPAG' },
+            { key: 'GEFISPAG' as const, label: 'Gefispag' },
           ].map((t) => (
             <button
               key={t.key}
@@ -210,10 +210,10 @@ export default function MedicaoDetalhe() {
           <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Processo GEFISPAG — Boletim nº {medicao.numero.toString().padStart(2, '0')}
+                Processo Gefispag — Boletim nº {medicao.numero.toString().padStart(2, '0')}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Esta medição ainda não possui processo GEFISPAG autuado. Informe a NF-e para autuar diretamente.
+                Esta medição ainda não possui processo Gefispag autuado. Informe a NF-e para autuar diretamente.
               </p>
             </div>
             <form onSubmit={handleAutuarNaMedicao} className="flex flex-wrap items-center gap-2">
@@ -229,7 +229,7 @@ export default function MedicaoDetalhe() {
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>{autuandoGefispag ? 'Autuando...' : 'Autuar Processo GEFISPAG'}</span>
+                <span>{autuandoGefispag ? 'Autuando...' : 'Autuar Processo Gefispag'}</span>
               </button>
             </form>
           </div>
@@ -240,7 +240,7 @@ export default function MedicaoDetalhe() {
         open={confirmExcluirOpen}
         destructive
         title="Excluir Boletim de Medição"
-        description={`Tem certeza que deseja excluir o Boletim de Medição nº ${medicao.numero.toString().padStart(2, '0')} (${medicao.competencia})? Itens medidos, memórias de cálculo, avaliação de desempenho e eventual processo GEFISPAG vinculado serão removidos.`}
+        description={`Tem certeza que deseja excluir o Boletim de Medição nº ${medicao.numero.toString().padStart(2, '0')} (${medicao.competencia})? Itens medidos, memórias de cálculo, avaliação de desempenho e eventual processo Gefispag vinculado serão removidos.`}
         confirmLabel="Excluir Medição"
         onCancel={() => setConfirmExcluirOpen(false)}
         onConfirm={async () => {
