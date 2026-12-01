@@ -266,10 +266,10 @@ export default function Fotos() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            Acervo Fotográfico Georreferenciado
+            Relatório Fotográfico
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Mapeamento espacial e histórico visual de inspeções salvo diretamente no dispositivo.
+            Mapeamento espacial, histórico visual e emissão do relatório fotográfico georreferenciado.
           </p>
         </div>
 
@@ -280,7 +280,7 @@ export default function Fotos() {
           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50 whitespace-nowrap shrink-0"
         >
           <FileDown className="w-4 h-4" />
-          <span>{gerandoPdf ? 'Gerando PDF...' : `Baixar Relatório Fotográfico (${fotosFiltradas.length})`}</span>
+          <span>{gerandoPdf ? 'Gerando PDF...' : `Gerar Relatório Fotográfico (${fotosFiltradas.length})`}</span>
         </button>
       </div>
 
