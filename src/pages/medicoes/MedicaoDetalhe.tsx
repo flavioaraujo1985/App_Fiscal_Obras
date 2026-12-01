@@ -158,7 +158,7 @@ export default function MedicaoDetalhe() {
             { key: 'ITENS' as const, label: `Itens Medidos (${medicao.itensMedidos.length})` },
             { key: 'MEMORIA' as const, label: `Memória de Cálculo (${medicao.memoriasCalculo.length})` },
             { key: 'PARECER' as const, label: 'Parecer Fiscal' },
-            { key: 'ATESTO' as const, label: 'ATESTO' },
+            { key: 'ATESTO' as const, label: 'Atesto' },
           ].map((t) => (
             <button
               key={t.key}
