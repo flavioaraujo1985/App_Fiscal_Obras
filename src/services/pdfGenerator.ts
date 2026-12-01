@@ -44,6 +44,24 @@ export interface FotoPdfItem {
   contratoNumero?: string;
 }
 
+export interface RelatorioCompiladoMedicaoParams {
+  db: FiscalDatabase;
+  contrato: Contrato;
+  medicao: Medicao;
+  aditivos?: Aditivo[];
+  avaliacoes?: AvaliacaoDesempenho[];
+  ncs?: NaoConformidade[];
+  paralisacoes?: RegistroParalisacao[];
+  destinatariosEmails: string[];
+}
+
+export interface RelatorioCompiladoMedicaoResultado {
+  blob: Blob;
+  base64: string;
+  fileName: string;
+  destinatarios: string[];
+}
+
 interface DocumentoEvidenciaPdfItem {
   id: string;
   tipoRotulo: string;
@@ -62,6 +80,19 @@ interface PontoMapaFoto {
   categoria: string;
   descricao: string;
   dataHora: string;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || '');
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      resolve(base64);
+    };
+    reader.onerror = () => reject(new Error('Falha ao converter PDF para base64'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 function temCoordenadasValidas(lat: number, lng: number): boolean {
@@ -2444,7 +2475,9 @@ export async function gerarPdfAvaliacaoDesempenho(params: {
     ],
     body: calc.itensCalculados.map((it) => {
       const bomTxt =
-        it.bom !== 0 || it.conceitoSelecionado === 'BOM' ? formatNumberBR(it.bom, it.bom % 1 === 0 ? 0 : 2) : '';
+        it.bom !== 0 || it.conceitoSelecionado === 'BOM'
+          ? formatNumberBR(it.bom, it.bom % 1 === 0 ? 0 : 2)
+          : '';
       const regTxt =
         it.regular !== 0 || it.conceitoSelecionado === 'REGULAR'
           ? formatNumberBR(it.regular, it.regular % 1 === 0 ? 0 : 2)
@@ -2663,4 +2696,337 @@ export async function gerarPdfAvaliacaoDesempenho(params: {
     doc,
     `avaliacao-desempenho-bm-${numAvaliacaoStr}-${contrato.numero}.pdf`
   );
+}
+
+export async function gerarPdfRelatorioCompiladoMedicao(
+  params: RelatorioCompiladoMedicaoParams
+): Promise<RelatorioCompiladoMedicaoResultado> {
+  const {
+    db,
+    contrato,
+    medicao,
+    aditivos = db.aditivos ?? [],
+    avaliacoes = [],
+    ncs = db.naoConformidades ?? [],
+    paralisacoes,
+    destinatariosEmails,
+  } = params;
+
+  const config = db.configuracoes;
+  const doc = new jsPDF();
+  const numStr = medicao.numero.toString().padStart(2, '0');
+  const saldo = calcularSaldoContrato(contrato, aditivos, db.medicoes ?? [medicao]);
+
+  const eventosParalisacao = ordenarParalisacoesPdf(
+    paralisacoes ?? obterParalisacoesContratoLocal(contrato.id)
+  );
+  const resumoParalisacoes = calcularResumoParalisacoes(eventosParalisacao);
+  const diasParalisados = resumoParalisacoes.diasParalisados;
+  const terminoProjetado =
+    diasParalisados > 0
+      ? formatDateBR(adicionarDiasIso(contrato.dataFim, diasParalisados))
+      : formatDateBR(contrato.dataFim);
+
+  let y = addHeader(
+    doc,
+    config,
+    `RELATÓRIO COMPILADO — MEDIÇÃO Nº ${numStr} (${medicao.competencia})`,
+    `Contrato ${contrato.numero} · ${formatarLinhaContratadaPdf(contrato.contratada, contrato.cnpj)} · Destinatários: ${destinatariosEmails.join(', ') || 'Não informados'}`
+  );
+
+  autoTable(doc, {
+    startY: y + 2,
+    theme: 'grid',
+    styles: { fontSize: 8.3, cellPadding: 2.3 },
+    body: [
+      ['Objeto do Contrato', contrato.objeto],
+      ['Município / Processo', `${contrato.municipio} · Processo ${contrato.processo}`],
+      [
+        'Vigência / Término Projetado',
+        `${formatDateBR(contrato.dataInicio)} a ${formatDateBR(contrato.dataFim)} · Projetado: ${terminoProjetado} (${diasParalisados}d paralisados)`,
+      ],
+      [
+        'Financeiro do Contrato',
+        `Inicial: ${formatCurrencyBR(saldo.valorInicial)} · Aditivos: ${formatCurrencyBR(saldo.totalAditivosValor)} · Atual: ${formatCurrencyBR(saldo.valorAtual)} · Executado: ${formatCurrencyBR(saldo.executado)} (${saldo.percentual.toFixed(1)}%) · Saldo: ${formatCurrencyBR(saldo.saldo)}`,
+      ],
+      [
+        'Dados da Medição',
+        `Nº ${numStr} · Período ${formatDateBR(medicao.dataInicio)} a ${formatDateBR(medicao.dataFim)} · Valor: ${formatCurrencyBR(medicao.valor)} (${medicao.percentual.toFixed(2)}%) · Status: ${medicao.status}`,
+      ],
+      [
+        'Nota Fiscal',
+        medicao.notaFiscal?.numero
+          ? `${medicao.notaFiscal.numero}${medicao.notaFiscal.serie ? ` (Série ${medicao.notaFiscal.serie})` : ''} · Emissão ${formatDateBR(medicao.notaFiscal.dataEmissao)} · ${formatCurrencyBR(medicao.notaFiscal.valor)}`
+          : 'Não vinculada',
+      ],
+      ['Fiscal / Gestor', `${contrato.fiscal} (${config.creaFiscal}) · Gestor: ${contrato.gestor}`],
+    ],
+  });
+
+  y = getLastTableY(doc, y + 40) + 7;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(0, 74, 143);
+  doc.text('1. Itens Medidos na Competência', 14, y);
+
+  autoTable(doc, {
+    startY: y + 3,
+    theme: 'striped',
+    styles: { fontSize: 7.8, cellPadding: 2 },
+    headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
+    head: [['Código', 'Descrição', 'Unid', 'Qtd Medida', 'Unitário', 'Valor Medido']],
+    body:
+      medicao.itensMedidos.length > 0
+        ? medicao.itensMedidos.map((item) => [
+            item.codigo,
+            item.descricao,
+            item.unidade,
+            formatNumberBR(item.quantidadeMedida),
+            formatCurrencyBR(item.precoUnitario),
+            formatCurrencyBR(item.valorMedido),
+          ])
+        : [['—', 'Nenhum item registrado nesta medição', '—', '—', '—', 'R$ 0,00']],
+    foot: [['', '', '', '', 'TOTAL', formatCurrencyBR(medicao.valor)]],
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+  });
+
+  y = getLastTableY(doc, y + 25) + 7;
+
+  if (medicao.memoriasCalculo.length > 0) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 74, 143);
+    doc.text('2. Memória de Cálculo', 14, y);
+
+    autoTable(doc, {
+      startY: y + 3,
+      theme: 'grid',
+      styles: { fontSize: 7.8, cellPadding: 2 },
+      headStyles: { fillColor: [0, 137, 123], textColor: [255, 255, 255] },
+      head: [['Serviço', 'Local', 'Fórmula', 'Resultado']],
+      body: medicao.memoriasCalculo.map((mc) => [
+        mc.descricao,
+        mc.local,
+        mc.formula,
+        `${formatNumberBR(mc.valor)} ${mc.unidade}`,
+      ]),
+    });
+
+    y = getLastTableY(doc, y + 22) + 7;
+  }
+
+  if (medicao.parecerFiscal) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 74, 143);
+    doc.text('3. Parecer Técnico do Fiscal', 14, y);
+    y += 4;
+
+    const textoParecer = `${medicao.parecerFiscal.texto}\nConclusão: ${medicao.parecerFiscal.conclusao} · Fiscal: ${medicao.parecerFiscal.fiscal} · Data: ${formatDateBR(medicao.parecerFiscal.data)}`;
+    const alturaParecer = calcularAlturaParagrafosJustificados(doc, textoParecer, 176, 4.2);
+    const boxParecerH = Math.max(20, alturaParecer + 10);
+
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(14, y, 182, boxParecerH, 2, 2, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    desenharParagrafosJustificados(doc, textoParecer, 17, y + 6, 176, 4.2);
+    y += boxParecerH + 7;
+  }
+
+  const avaliacoesRelacionadas = avaliacoes.filter(
+    (av) => av.medicaoId === medicao.id || av.contratoId === contrato.id
+  );
+  if (avaliacoesRelacionadas.length > 0) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 74, 143);
+    doc.text('4. Avaliações de Desempenho Registradas', 14, y);
+
+    autoTable(doc, {
+      startY: y + 3,
+      theme: 'striped',
+      styles: { fontSize: 7.8, cellPadding: 2 },
+      headStyles: { fillColor: [27, 54, 93], textColor: [255, 255, 255] },
+      head: [['Média Anterior', 'Descumpriu Cláusula', 'Observações']],
+      body: avaliacoesRelacionadas.map((av) => [
+        av.mediaAnterior !== null ? formatNumberBR(av.mediaAnterior) : '—',
+        av.descumpriuClausula ? 'Sim' : 'Não',
+        av.observacoes || '—',
+      ]),
+    });
+
+    y = getLastTableY(doc, y + 22) + 7;
+  }
+
+  const linhasHistorico: string[][] = [];
+  if (medicao.parecerFiscal) {
+    linhasHistorico.push([
+      formatDateBR(medicao.parecerFiscal.data),
+      medicao.parecerFiscal.fiscal,
+      `Parecer da Medição Nº ${numStr}: ${medicao.parecerFiscal.conclusao}`,
+    ]);
+  }
+  for (const ev of eventosParalisacao) {
+    linhasHistorico.push([
+      ev.data ? formatDateBR(ev.data) : '—',
+      'Fiscalização / Gestão',
+      `${ev.tipo === 'PARALISACAO' ? 'Paralisação' : 'Reinício'} — ${ev.motivo || 'Sem motivo informado'}`,
+    ]);
+  }
+  for (const nc of ncs.filter((n) => n.contratoId === contrato.id)) {
+    for (const h of nc.historico ?? []) {
+      linhasHistorico.push([
+        formatDateBR(h.data),
+        h.usuario,
+        `[${nc.codigo}] ${h.descricao}`,
+      ]);
+    }
+  }
+
+  if (linhasHistorico.length > 0) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 74, 143);
+    doc.text('5. Histórico de Tramitação e Ocorrências', 14, y);
+
+    autoTable(doc, {
+      startY: y + 3,
+      theme: 'striped',
+      styles: { fontSize: 7.8, cellPadding: 2 },
+      headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
+      head: [['Data', 'Responsável', 'Evento']],
+      body: linhasHistorico,
+    });
+
+    y = getLastTableY(doc, y + 22) + 7;
+  }
+
+  const logsAuditoria = (db.auditoria ?? []).filter((a) => {
+    const alvo = `${a.entidade} ${a.detalhes}`.toLowerCase();
+    return (
+      alvo.includes(contrato.numero.toLowerCase()) ||
+      alvo.includes(contrato.id.toLowerCase()) ||
+      alvo.includes(medicao.id.toLowerCase()) ||
+      alvo.includes(`medição ${medicao.numero}`) ||
+      alvo.includes(`medicao ${medicao.numero}`)
+    );
+  });
+
+  if (logsAuditoria.length > 0) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 74, 143);
+    doc.text('6. Registros de Auditoria Administrativa', 14, y);
+
+    autoTable(doc, {
+      startY: y + 3,
+      theme: 'grid',
+      styles: { fontSize: 7.8, cellPadding: 2 },
+      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] },
+      head: [['Data', 'Usuário', 'Entidade', 'Ação', 'Detalhes']],
+      body: logsAuditoria.map((a) => [
+        formatDateBR(a.data),
+        a.usuario,
+        a.entidade,
+        a.acao,
+        a.detalhes,
+      ]),
+    });
+
+    y = getLastTableY(doc, y + 22) + 7;
+  }
+
+  const obsContrato =
+    (contrato as Contrato & { observacoes?: string }).observacoes?.trim() ||
+    'Sem observações adicionais registradas no contrato.';
+  if (y > 235) {
+    doc.addPage();
+    y = 20;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(0, 74, 143);
+  doc.text('7. Observações do Contrato', 14, y);
+  y += 4;
+
+  const alturaObs = calcularAlturaParagrafosJustificados(doc, obsContrato, 176, 4.2);
+  const boxObsH = Math.max(20, alturaObs + 10);
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(14, y, 182, boxObsH, 2, 2, 'FD');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(15, 23, 42);
+  desenharParagrafosJustificados(doc, obsContrato, 17, y + 6, 176, 4.2);
+  y += boxObsH;
+
+  if (medicao.fotos.length > 0) {
+    y = await drawFotosBlock(
+      doc,
+      y,
+      medicao.fotos.map((f) => ({
+        id: f.id,
+        url: f.url,
+        categoria: f.categoria,
+        descricao: f.observacao,
+        dataHora: f.dataHora,
+        latitude: f.latitude,
+        longitude: f.longitude,
+        origem: `Medição Nº ${numStr}`,
+        contratoNumero: contrato.numero,
+      })),
+      '8. REGISTRO FOTOGRÁFICO DA MEDIÇÃO'
+    );
+  }
+
+  drawCamposAssinaturaFisica(
+    doc,
+    y,
+    medicao.assinaturas ?? [],
+    [
+      { nome: contrato.fiscal, cargo: 'Fiscal do Contrato', registro: config.creaFiscal },
+      { nome: contrato.gestor, cargo: 'Gestor do Contrato' },
+    ]
+  );
+
+  const fileName = `relatorio-compilado-medicao-${numStr}-${contrato.numero}.pdf`;
+  const blob = doc.output('blob');
+  try {
+    await deviceStorage.saveFileToDevice(blob, fileName);
+  } catch {
+    // Ignora falha de índice local
+  }
+  doc.save(fileName);
+
+  const base64 = await blobToBase64(blob);
+  return {
+    blob,
+    base64,
+    fileName,
+    destinatarios: destinatariosEmails,
+  };
 }
