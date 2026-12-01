@@ -268,6 +268,9 @@ export default function RelatoriosPage() {
         aditivos: db.aditivos,
         avaliacoes: avaliacoesDisponiveis,
         ncs: db.naoConformidades,
+        diarios: db.diarios,
+        processosGefispag: db.processosGefispag,
+        recebimentos: db.recebimentos,
         destinatariosEmails: destinatarios,
       });
 
@@ -279,7 +282,7 @@ export default function RelatoriosPage() {
           `Prezados(as),`,
           ``,
           `Segue o relatório compilado referente à Medição Nº ${numStr} (competência ${medicaoAtiva.competencia}) do Contrato ${contratoDaMedicao.numero} — ${contratoDaMedicao.contratada}.`,
-          `O documento consolida dados da medição, itens, memória de cálculo, parecer técnico, histórico, auditoria, observações do contrato e registros fotográficos.`,
+          `O documento consolida dados da medição, itens, memória de cálculo, parecer técnico, avaliações, RDOs, NCs, GEFISPAG, termos de recebimento, histórico, auditoria, observações do contrato e registros fotográficos.`,
         ].join('\n'),
         fileName: gerado.fileName,
         pdfBase64: gerado.base64,
@@ -569,9 +572,9 @@ export default function RelatoriosPage() {
               Relatório Compilado da Medição (PDF + Envio aos Fiscais e Gestor)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Consolida medição, memória de cálculo, parecer, avaliações, histórico, auditoria,
-              observações do contrato e fotos, enviando para os e-mails cadastrados de fiscais e
-              gestor.
+              Consolida medição, memória de cálculo, parecer, avaliações, RDOs, NCs, GEFISPAG,
+              termos de recebimento, histórico, auditoria, observações do contrato e fotos,
+              enviando para os e-mails cadastrados de fiscais e gestor.
             </p>
           </div>
 
