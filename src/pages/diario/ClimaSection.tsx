@@ -4,6 +4,123 @@ import { api } from '../../services/api';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { Contrato, DiarioObra } from '../../types';
 
+type ClimaPayload = DiarioObra['clima'];
+
+function descreverWeatherCode(code?: number, chuva?: boolean): string {
+  if (chuva) {
+    if (code === 95 || code === 96 || code === 99) {
+      return 'Ocorrência de chuva com trovoadas.';
+    }
+    if (code === 51 || code === 53 || code === 55) {
+      return 'Ocorrência de garoa/chuva fraca no local.';
+    }
+    return 'Ocorrência de chuva registrada na região da obra.';
+  }
+  switch (code) {
+    case 0:
+      return 'Céu limpo e condição climática estável.';
+    case 1:
+    case 2:
+      return 'Parcialmente nublado; condição climática estável.';
+    case 3:
+      return 'Céu encoberto / nublado, sem chuva no momento.';
+    case 45:
+    case 48:
+      return 'Neblina / nevoeiro na região.';
+    default:
+      return 'Condição climática estável.';
+  }
+}
+
+function obterCoordenadasFallback(contrato: Contrato): { lat: number; lng: number } {
+  const lat = Number(contrato.latitude);
+  const lng = Number(contrato.longitude);
+  if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+    return { lat, lng };
+  }
+  return { lat: -7.2306, lng: -35.8811 };
+}
+
+function obterCoordenadasAtuais(
+  contrato: Contrato
+): Promise<{ lat: number; lng: number; origem: 'GPS' | 'OBRA' }> {
+  const fallback = obterCoordenadasFallback(contrato);
+
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return Promise.resolve({ ...fallback, origem: 'OBRA' });
+  }
+
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+          origem: 'GPS',
+        });
+      },
+      () => {
+        resolve({ ...fallback, origem: 'OBRA' });
+      },
+      { enableHighAccuracy: true, timeout: 4500, maximumAge: 60000 }
+    );
+  });
+}
+
+async function consultarOpenMeteoDireto(
+  lat: number,
+  lng: number,
+  atual: ClimaPayload
+): Promise<ClimaPayload> {
+  const url =
+    `https://api.open-meteo.com/v1/forecast` +
+    `?latitude=${encodeURIComponent(lat)}` +
+    `&longitude=${encodeURIComponent(lng)}` +
+    `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,rain,showers,weather_code` +
+    `&timezone=auto`;
+
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Open-Meteo HTTP ${resp.status}`);
+  }
+
+  const data = (await resp.json()) as {
+    current?: {
+      temperature_2m?: number;
+      relative_humidity_2m?: number;
+      wind_speed_10m?: number;
+      rain?: number;
+      showers?: number;
+      weather_code?: number;
+    };
+  };
+
+  const curr = data.current;
+  if (!curr || typeof curr.temperature_2m !== 'number') {
+    throw new Error('Resposta meteorológica sem dados atuais.');
+  }
+
+  const chuva =
+    Number(curr.rain ?? 0) > 0 ||
+    Number(curr.showers ?? 0) > 0 ||
+    [51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99].includes(Number(curr.weather_code ?? -1));
+
+  return {
+    ...atual,
+    temperatura: Math.round(curr.temperature_2m),
+    umidade:
+      typeof curr.relative_humidity_2m === 'number'
+        ? Math.round(curr.relative_humidity_2m)
+        : atual.umidade,
+    velocidadeVento:
+      typeof curr.wind_speed_10m === 'number'
+        ? Math.round(curr.wind_speed_10m)
+        : atual.velocidadeVento,
+    chuva,
+    observacao: descreverWeatherCode(curr.weather_code, chuva),
+  };
+}
+
 export default function ClimaSection({
   diario,
   contrato,
@@ -17,9 +134,32 @@ export default function ClimaSection({
   const atualizarClimaApi = async () => {
     setFetching(true);
     try {
-      const clima = await api.getClima(contrato.latitude, contrato.longitude);
-      await updateDiario(diario.id, { clima });
-      pushToast('success', 'Dados meteorológicos atualizados via /api/clima.');
+      const coords = await obterCoordenadasAtuais(contrato);
+      let climaAtualizado: ClimaPayload | null = null;
+      let fonteLabel = 'Open-Meteo';
+
+      try {
+        const viaBackend = await api.getClima(coords.lat, coords.lng);
+        if (viaBackend && typeof viaBackend.temperatura === 'number') {
+          climaAtualizado = {
+            ...diario.clima,
+            ...viaBackend,
+          };
+          fonteLabel = '/api/clima';
+        }
+      } catch {
+        // Fallback direto para serviço meteorológico público no navegador
+      }
+
+      if (!climaAtualizado) {
+        climaAtualizado = await consultarOpenMeteoDireto(coords.lat, coords.lng, diario.clima);
+      }
+
+      await updateDiario(diario.id, { clima: climaAtualizado });
+      pushToast(
+        'success',
+        `Clima preenchido automaticamente via ${fonteLabel} (${coords.origem}).`
+      );
     } catch {
       pushToast('error', 'Não foi possível consultar o serviço meteorológico.');
     } finally {
@@ -40,12 +180,12 @@ export default function ClimaSection({
         </div>
         <button
           type="button"
-          onClick={atualizarClimaApi}
+          onClick={() => void atualizarClimaApi()}
           disabled={fetching}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${fetching ? 'animate-spin' : ''}`} />
-          <span>Consultar Clima GPS</span>
+          <span>{fetching ? 'Consultando...' : 'Consultar Clima GPS'}</span>
         </button>
       </div>
 
