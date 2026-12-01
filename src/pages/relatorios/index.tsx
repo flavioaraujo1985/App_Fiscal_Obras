@@ -19,6 +19,7 @@ import {
   enviarRelatorioCompiladoPorEmail,
   obterEmailsFiscaisEGestor,
 } from '../../services/relatorioEmailService';
+import { listarPerfisUsuario, listarVinculosContrato } from '../../services/usuariosStorage';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { AvaliacaoDesempenho } from '../../types';
 import {
@@ -250,10 +251,35 @@ export default function RelatoriosPage() {
         usuariosContrato?: UsuarioContratoEmail[];
       };
 
+      const perfisStorage = listarPerfisUsuario().filter((p) => p.ativo !== false);
+      const vinculosStorage = listarVinculosContrato().filter(
+        (v) => v.ativo !== false && v.contratoId === contratoDaMedicao.id
+      );
+
+      const usuariosVinculados: UsuarioContratoEmail[] =
+        vinculosStorage.length > 0
+          ? vinculosStorage.map((v) => {
+              const perfil = perfisStorage.find((p) => p.id === v.usuarioId);
+              return {
+                nome: perfil?.nomeCompleto,
+                email: perfil?.email,
+                emailSecundario: perfil?.emailSecundario,
+                papel: v.papelContrato || perfil?.perfil,
+                contratoId: v.contratoId,
+              };
+            })
+          : perfisStorage.map((p) => ({
+              nome: p.nomeCompleto,
+              email: p.email,
+              emailSecundario: p.emailSecundario,
+              papel: p.perfil,
+              contratoId: contratoDaMedicao.id,
+            }));
+
       const destinatarios = obterEmailsFiscaisEGestor({
         contrato: contratoDaMedicao,
         config: db.configuracoes,
-        usuariosContrato: dbExtra.usuariosContrato ?? [],
+        usuariosContrato: [...(dbExtra.usuariosContrato ?? []), ...usuariosVinculados],
       });
 
       const medicaoCompleta = {
