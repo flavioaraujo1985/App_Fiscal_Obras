@@ -1,4 +1,4 @@
-import { CheckCircle2, Edit, FileCheck2, FileDown, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Edit, FileCheck2, FileDown, Plus, RotateCcw, Trash2, UserCheck, X } from 'lucide-react';
 import { useState } from 'react';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
 import ConfirmDialog from '../../components/ConfirmDialog';
@@ -22,7 +22,8 @@ function lerCampo(obj: Record<string, unknown>, chaves: string[]): string {
 function montarTextoPadraoRecebimento(contrato?: Contrato): string {
   const c = (contrato ?? {}) as Record<string, unknown>;
 
-  const objetoContrato = lerCampo(c, ['objeto', 'descricao', 'escopo']) || '[OBJETO CADASTRADO DO CONTRATO]';
+  const objetoContrato =
+    lerCampo(c, ['objeto', 'descricao', 'escopo']) || '[OBJETO CADASTRADO DO CONTRATO]';
   const ordemLicitacao =
     lerCampo(c, ['ordemLicitacao', 'ordem_licitacao', 'ol', 'numeroOl']) ||
     '[ORDEM DE LICITAÇÃO]';
@@ -103,6 +104,53 @@ export default function RecebimentoPage() {
     pushToast('info', 'Texto padrão CAERN / Art. 194 RILCC restaurado.');
   };
 
+  const handlePuxarAssinaturasContrato = async (rec: TermoRecebimento, ctr?: Contrato) => {
+    const nomeFiscal = (rec.fiscalResponsavel || ctr?.fiscal || '').trim();
+    const nomeGestor = (rec.gestorResponsavel || ctr?.gestor || '').trim();
+    const existentes = rec.assinaturas ?? [];
+
+    const candidatos = [
+      nomeFiscal
+        ? {
+            nome: nomeFiscal,
+            cargo: 'Fiscal do Contrato',
+            registro: db.configuracoes.creaFiscal,
+          }
+        : null,
+      nomeGestor
+        ? {
+            nome: nomeGestor,
+            cargo: 'Gestor do Contrato',
+          }
+        : null,
+    ].filter(Boolean) as Array<{ nome: string; cargo: string; registro?: string }>;
+
+    let adicionadas = 0;
+    for (const cand of candidatos) {
+      const jaExiste = existentes.some(
+        (a) =>
+          (a.nome ?? '').trim().toLowerCase() === cand.nome.toLowerCase() &&
+          (a.cargo ?? '').trim().toLowerCase() === cand.cargo.toLowerCase()
+      );
+      if (!jaExiste) {
+        await addAssinaturaEntidade('RECEBIMENTO', rec.id, cand as never);
+        adicionadas += 1;
+      }
+    }
+
+    if (adicionadas > 0) {
+      pushToast(
+        'success',
+        `${adicionadas} assinatura(s) vinculada(s) ao contrato adicionada(s).`
+      );
+    } else {
+      pushToast(
+        'info',
+        'As assinaturas do fiscal e do gestor do contrato já constam no termo.'
+      );
+    }
+  };
+
   const handleEmitir = async (e: React.FormEvent) => {
     e.preventDefault();
     const contrato = db.contratos.find((c) => c.id === contratoId);
@@ -159,7 +207,10 @@ export default function RecebimentoPage() {
         </p>
       </div>
 
-      <form onSubmit={handleEmitir} className="bg-white border border-slate-200 rounded-lg p-5 space-y-4 no-print">
+      <form
+        onSubmit={handleEmitir}
+        className="bg-white border border-slate-200 rounded-lg p-5 space-y-4 no-print"
+      >
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">Emitir Termo de Recebimento</h2>
           <span
@@ -261,6 +312,14 @@ export default function RecebimentoPage() {
                 <div className="flex flex-wrap items-center gap-2 no-print">
                   <button
                     type="button"
+                    onClick={() => void handlePuxarAssinaturasContrato(rec, ctr)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#004A8F] bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 whitespace-nowrap shrink-0"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>Puxar Assinaturas (Gestor e Fiscal)</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => openEdit(rec)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
                   >
@@ -294,7 +353,10 @@ export default function RecebimentoPage() {
                         contrato: ctr,
                         config: db.configuracoes,
                       });
-                      pushToast('success', 'Termo de Recebimento exportado em PDF e salvo no dispositivo.');
+                      pushToast(
+                        'success',
+                        'Termo de Recebimento exportado em PDF e salvo no dispositivo.'
+                      );
                     }}
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] whitespace-nowrap shrink-0"
                   >
