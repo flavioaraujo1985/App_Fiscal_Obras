@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   Award,
   Camera,
-  CheckCircle2,
   ClipboardCheck,
   ClipboardList,
   FileBarChart2,
@@ -40,7 +39,6 @@ const NAV_GROUPS = [
   {
     title: 'Financeiro & Termos',
     items: [
-      { label: 'GEFISPAG', path: '/gefispag', icon: CheckCircle2 },
       { label: 'Aditivos', path: '/aditivos', icon: FilePlus2 },
       { label: 'Garantias', path: '/garantias', icon: Award },
       { label: 'Recebimento', path: '/recebimento', icon: FileCheck2 },
