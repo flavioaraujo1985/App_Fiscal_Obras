@@ -229,12 +229,10 @@ async function gerarImagemMapaPontosGps(
     if (pw.y > maxWY) maxWY = pw.y;
   }
 
-  // Garante folga mínima em pixels de mundo ao redor dos pontos mantendo proporção 1:1
   const minWorldSpan = 260;
   const dataSpanW = Math.max(maxWX - minWX, minWorldSpan) * 1.45;
   const dataSpanH = Math.max(maxWY - minWY, minWorldSpan) * 1.45;
 
-  // Escala uniforme (isotrópica) para não esticar o mapa nem os tiles
   const pxPerWorld = Math.min(plotW / dataSpanW, plotH / dataSpanH);
   const visibleWorldW = plotW / pxPerWorld;
   const visibleWorldH = plotH / pxPerWorld;
@@ -319,7 +317,6 @@ async function gerarImagemMapaPontosGps(
 
   ctx.restore();
 
-  // Grade interna e rótulos de coordenadas proporcionais à área visível real
   const linhasGrade = 5;
   ctx.font = '600 12.5px monospace';
   ctx.textBaseline = 'middle';
@@ -365,7 +362,6 @@ async function gerarImagemMapaPontosGps(
   ctx.lineWidth = 1.5;
   ctx.strokeRect(padLeft, padTop, plotW, plotH);
 
-  // Cabeçalho do mapa
   ctx.fillStyle = '#0F172A';
   ctx.font = 'bold 16px sans-serif';
   ctx.textAlign = 'left';
@@ -376,7 +372,6 @@ async function gerarImagemMapaPontosGps(
     20
   );
 
-  // Barra de escala gráfica proporcional em metros na latitude média
   const metrosPorPixel =
     (156543.03392 * Math.cos((midLat * Math.PI) / 180)) / (Math.pow(2, zoom) * pxPerWorld);
   const escalaAlvoMetros = [20, 50, 100, 200, 500, 1000, 2000].reduce((prev, curr) => {
@@ -407,7 +402,6 @@ async function gerarImagemMapaPontosGps(
     escalaAlvoMetros >= 1000 ? `${escalaAlvoMetros / 1000} km` : `${escalaAlvoMetros} m`;
   ctx.fillText(rotuloEscala, scaleBarX + escalaLarguraPx / 2, scaleBarY - 2);
 
-  // Seta Norte (N)
   const northX = padLeft + plotW - 24;
   const northY = padTop + 26;
   ctx.fillStyle = '#FFFFFF';
@@ -430,7 +424,6 @@ async function gerarImagemMapaPontosGps(
   ctx.closePath();
   ctx.fill();
 
-  // Linha tracejada conectando os pontos na sequência
   if (pontos.length > 1) {
     ctx.strokeStyle = '#004A8F';
     ctx.lineWidth = 2.5;
@@ -445,7 +438,6 @@ async function gerarImagemMapaPontosGps(
     ctx.setLineDash([]);
   }
 
-  // Marcadores numerados de cada foto
   pontos.forEach((p, idx) => {
     const pos = toCanvasFromLatLng(p.latitude, p.longitude);
     const radius = 15;
@@ -485,7 +477,6 @@ async function gerarImagemMapaPontosGps(
     ctx.fillText(labelText, pos.x + offsetX, pos.y + offsetY);
   });
 
-  // Atribuição OpenStreetMap e enquadramento real
   ctx.fillStyle = '#475569';
   ctx.font = '12px sans-serif';
   ctx.textAlign = 'left';
@@ -1812,7 +1803,7 @@ export async function gerarPdfTermoRecebimento(params: {
     doc,
     config,
     `TERMO DE RECEBIMENTO ${termo.tipo === 'PROVISORIO' ? 'PROVISÓRIO' : 'DEFINITIVO'} — ${termo.numero}`,
-    `Art. 140 da Lei nº 14.133/2021 · Contrato ${contrato.numero}`
+    `Art. 194 do RILCC · Contrato ${contrato.numero}`
   );
 
   autoTable(doc, {
@@ -1825,12 +1816,43 @@ export async function gerarPdfTermoRecebimento(params: {
       ['Data de Emissão / Status', `${formatDateBR(termo.dataEmissao)} · ${termo.status}`],
       ['Fiscal Responsável', termo.fiscalResponsavel],
       ['Gestor Responsável', termo.gestorResponsavel],
-      ['Representante da Contratada', termo.representanteContratada],
-      ['Parecer & Observações', termo.observacoes],
     ],
   });
 
-  y = getLastTableY(doc, y + 50);
+  y = getLastTableY(doc, y + 40) + 8;
+
+  const textoObservacoes = termo.observacoes?.trim() || 'Sem parecer ou observações registradas.';
+  const maxTextWidth = 176;
+  const lineHeight = 4.4;
+  const alturaTexto = calcularAlturaParagrafosJustificados(
+    doc,
+    textoObservacoes,
+    maxTextWidth,
+    lineHeight
+  );
+  const boxH = Math.max(30, alturaTexto + 12);
+
+  if (y + boxH > 240) {
+    doc.addPage();
+    y = 20;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(0, 74, 143);
+  doc.text('Parecer & Observações', 14, y);
+  y += 4;
+
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(14, y, 182, boxH, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  doc.setTextColor(15, 23, 42);
+
+  desenharParagrafosJustificados(doc, textoObservacoes, 17, y + 6.5, maxTextWidth, lineHeight);
+  y += boxH;
 
   drawCamposAssinaturaFisica(
     doc,
@@ -1839,7 +1861,6 @@ export async function gerarPdfTermoRecebimento(params: {
     [
       { nome: termo.fiscalResponsavel, cargo: 'Fiscal Responsável', registro: config.creaFiscal },
       { nome: termo.gestorResponsavel, cargo: 'Gestor Responsável' },
-      { nome: termo.representanteContratada, cargo: 'Representante da Contratada' },
     ]
   );
 
