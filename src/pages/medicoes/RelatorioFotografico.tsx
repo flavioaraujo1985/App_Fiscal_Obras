@@ -6,18 +6,27 @@ import UploadPhoto from '../../components/UploadPhoto';
 import { deviceStorage, extractLocalFileId, isLocalFileUrl } from '../../services/deviceStorage';
 import { gerarPdfRelatorioFotografico } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
-import type { CategoriaFoto, Contrato, FotoMedicao, Medicao } from '../../types';
+import type { Contrato, FotoMedicao, Medicao } from '../../types';
 import { formatDateBR } from '../../utils/engineering';
 
-const CATEGORIAS_FOTO: CategoriaFoto[] = [
-  'FUNDAÇÃO',
+const CATEGORIAS_FOTO = [
+  'INSTALAÇÕES INICIAIS',
+  'LIMPEZA DE VEGETAÇÃO',
+  'BOTA-FORA',
+  'PAVIMENTAÇÃO',
   'ESTRUTURA',
   'ALVENARIA',
-  'INSTALAÇÕES',
-  'PAVIMENTAÇÃO',
+  'CERCA',
+  'INSTALAÇÃO ELÉTRICA',
+  'INSTALAÇÃO HIDROSSANITÁRIA',
+  'ESQUADRIA',
+  'REVESTIMENTO/IMPERMEABILIZAÇÃO',
+  'PISO/CONTRAPISO',
+  'PINTURA',
   'COBERTURA',
   'ACABAMENTO',
-];
+  'SERVIÇOS DIVERSOS',
+] as const;
 
 export default function RelatorioFotografico({
   medicao,
@@ -30,13 +39,13 @@ export default function RelatorioFotografico({
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [eCategoria, setECategoria] = useState<CategoriaFoto>('ESTRUTURA');
+  const [eCategoria, setECategoria] = useState<string>('ESTRUTURA');
   const [eObs, setEObs] = useState('');
   const [fotoToDelete, setFotoToDelete] = useState<FotoMedicao | null>(null);
 
   const handleAddPhoto = async (payload: {
     url: string;
-    categoria: Medicao['fotos'][number]['categoria'];
+    categoria: string;
     observacao: string;
     latitude: number;
     longitude: number;
@@ -47,7 +56,7 @@ export default function RelatorioFotografico({
       medicaoId: medicao.id,
       contratoId: contrato.id,
       ...payload,
-    };
+    } as FotoMedicao;
     await updateMedicao(medicao.id, {
       fotos: [...medicao.fotos, novaFoto],
     });
@@ -63,7 +72,7 @@ export default function RelatorioFotografico({
   const saveEdit = async (fotoId: string) => {
     await updateMedicao(medicao.id, {
       fotos: medicao.fotos.map((f) =>
-        f.id === fotoId ? { ...f, categoria: eCategoria, observacao: eObs.trim() } : f
+        f.id === fotoId ? ({ ...f, categoria: eCategoria, observacao: eObs.trim() } as FotoMedicao) : f
       ),
     });
     setEditingId(null);
@@ -181,7 +190,7 @@ export default function RelatorioFotografico({
                     <div className="space-y-2">
                       <select
                         value={eCategoria}
-                        onChange={(e) => setECategoria(e.target.value as CategoriaFoto)}
+                        onChange={(e) => setECategoria(e.target.value)}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded"
                       >
                         {CATEGORIAS_FOTO.map((c) => (
