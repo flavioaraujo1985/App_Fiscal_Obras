@@ -4,9 +4,15 @@ import AssinaturasPanel from '../../components/AssinaturasPanel';
 import StatCard from '../../components/StatCard';
 import {
   type FotoPdfItem,
+  gerarPdfAvaliacaoDesempenho,
+  gerarPdfFichaContrato,
+  gerarPdfGefispag,
+  gerarPdfNotificacaoNC,
+  gerarPdfRdo,
   gerarPdfRelatorioCompiladoMedicao,
   gerarPdfRelatorioExecutivo,
   gerarPdfRelatorioFotografico,
+  gerarPdfTermoRecebimento,
 } from '../../services/pdfGenerator';
 import {
   type UsuarioContratoEmail,
@@ -14,7 +20,12 @@ import {
   obterEmailsFiscaisEGestor,
 } from '../../services/relatorioEmailService';
 import { useFiscalStore } from '../../store/useFiscalStore';
-import type { AvaliacaoDesempenho } from '../../types';
+import type {
+  AvaliacaoDesempenho,
+  Garantia,
+  ProcessoPagamentoGEFISPAG,
+  TermoRecebimento,
+} from '../../types';
 import {
   calcularSaldoContrato,
   calcularScoreContratada,
@@ -28,28 +39,117 @@ export default function RelatoriosPage() {
   const [gerando, setGerando] = useState<string | null>(null);
   const [medicaoSelecionadaId, setMedicaoSelecionadaId] = useState<string>('');
 
+  const [rdoSelecionadoId, setRdoSelecionadoId] = useState<string>('');
+  const [ncSelecionadaId, setNcSelecionadaId] = useState<string>('');
+  const [gefispagSelecionadoId, setGefispagSelecionadoId] = useState<string>('');
+  const [termoSelecionadoId, setTermoSelecionadoId] = useState<string>('');
+  const [fichaContratoId, setFichaContratoId] = useState<string>('');
+  const [avaliacaoSelecionadaId, setAvaliacaoSelecionadaId] = useState<string>('');
+
+  const dbAny = db as unknown as Record<string, unknown>;
+
   const contratos = db.contratos.filter(
     (c) => selectedContratoId === 'ALL' || c.id === selectedContratoId
   );
+  const ctrIds = useMemo(() => new Set(contratos.map((c) => c.id)), [contratos]);
+
   const ncs = db.naoConformidades.filter(
     (nc) => selectedContratoId === 'ALL' || nc.contratoId === selectedContratoId
   );
 
-  const medicoesDisponiveis = useMemo(() => {
-    const ctrIds = new Set(contratos.map((c) => c.id));
-    return db.medicoes.filter((m) => ctrIds.has(m.contratoId));
-  }, [db.medicoes, contratos]);
+  const diariosDisponiveis = useMemo(
+    () => (db.diarios ?? []).filter((d) => ctrIds.has(d.contratoId)),
+    [db.diarios, ctrIds]
+  );
+
+  const processosGefispag = useMemo(() => {
+    const lista =
+      (Array.isArray(dbAny.processosGefispag) ? dbAny.processosGefispag : null) ??
+      (Array.isArray(dbAny.gefispag) ? dbAny.gefispag : []);
+    return (lista as ProcessoPagamentoGEFISPAG[]).filter((p) => ctrIds.has(p.contratoId));
+  }, [dbAny, ctrIds]);
+
+  const termosRecebimento = useMemo(() => {
+    const lista =
+      (Array.isArray(dbAny.termosRecebimento) ? dbAny.termosRecebimento : null) ??
+      (Array.isArray(dbAny.termos) ? dbAny.termos : []);
+    return (lista as TermoRecebimento[]).filter((t) => ctrIds.has(t.contratoId));
+  }, [dbAny, ctrIds]);
+
+  const avaliacoesDisponiveis = useMemo(() => {
+    const lista =
+      (Array.isArray(dbAny.avaliacoes) ? dbAny.avaliacoes : null) ??
+      (Array.isArray(dbAny.avaliacoesDesempenho) ? dbAny.avaliacoesDesempenho : []);
+    return (lista as AvaliacaoDesempenho[]).filter((av) => ctrIds.has(av.contratoId));
+  }, [dbAny, ctrIds]);
+
+  const garantiasTodas = useMemo(
+    () => (Array.isArray(dbAny.garantias) ? (dbAny.garantias as Garantia[]) : []),
+    [dbAny]
+  );
+
+  const medicoesDisponiveis = useMemo(
+    () => db.medicoes.filter((m) => ctrIds.has(m.contratoId)),
+    [db.medicoes, ctrIds]
+  );
 
   useEffect(() => {
     if (medicoesDisponiveis.length === 0) {
       setMedicaoSelecionadaId('');
       return;
     }
-    const existe = medicoesDisponiveis.some((m) => m.id === medicaoSelecionadaId);
-    if (!existe) {
+    if (!medicoesDisponiveis.some((m) => m.id === medicaoSelecionadaId)) {
       setMedicaoSelecionadaId(medicoesDisponiveis[0].id);
     }
   }, [medicoesDisponiveis, medicaoSelecionadaId]);
+
+  useEffect(() => {
+    if (diariosDisponiveis.length === 0) {
+      setRdoSelecionadoId('');
+    } else if (!diariosDisponiveis.some((d) => d.id === rdoSelecionadoId)) {
+      setRdoSelecionadoId(diariosDisponiveis[0].id);
+    }
+  }, [diariosDisponiveis, rdoSelecionadoId]);
+
+  useEffect(() => {
+    if (ncs.length === 0) {
+      setNcSelecionadaId('');
+    } else if (!ncs.some((n) => n.id === ncSelecionadaId)) {
+      setNcSelecionadaId(ncs[0].id);
+    }
+  }, [ncs, ncSelecionadaId]);
+
+  useEffect(() => {
+    if (processosGefispag.length === 0) {
+      setGefispagSelecionadoId('');
+    } else if (!processosGefispag.some((p) => p.id === gefispagSelecionadoId)) {
+      setGefispagSelecionadoId(processosGefispag[0].id);
+    }
+  }, [processosGefispag, gefispagSelecionadoId]);
+
+  useEffect(() => {
+    if (termosRecebimento.length === 0) {
+      setTermoSelecionadoId('');
+    } else if (!termosRecebimento.some((t) => t.id === termoSelecionadoId)) {
+      setTermoSelecionadoId(termosRecebimento[0].id);
+    }
+  }, [termosRecebimento, termoSelecionadoId]);
+
+  useEffect(() => {
+    if (contratos.length === 0) {
+      setFichaContratoId('');
+    } else if (!contratos.some((c) => c.id === fichaContratoId)) {
+      setFichaContratoId(contratos[0].id);
+    }
+  }, [contratos, fichaContratoId]);
+
+  useEffect(() => {
+    if (avaliacoesDisponiveis.length === 0) {
+      setAvaliacaoSelecionadaId('');
+    } else if (!avaliacoesDisponiveis.some((a) => a.id === avaliacaoSelecionadaId)) {
+      setAvaliacaoSelecionadaId(avaliacoesDisponiveis[0].id);
+    }
+  }, [avaliacoesDisponiveis, avaliacaoSelecionadaId]);
 
   const medicaoAtiva = useMemo(
     () =>
@@ -83,7 +183,6 @@ export default function RelatoriosPage() {
   const exportarPdfFotografico = async () => {
     setGerando('FOTOGRAFICO');
     try {
-      const ctrIds = new Set(contratos.map((c) => c.id));
       const getCtrNum = (id: string) => db.contratos.find((c) => c.id === id)?.numero ?? id;
       const fotos: FotoPdfItem[] = [];
       for (const m of db.medicoes) {
@@ -148,12 +247,7 @@ export default function RelatoriosPage() {
     try {
       const dbExtra = db as typeof db & {
         usuariosContrato?: UsuarioContratoEmail[];
-        avaliacoes?: AvaliacaoDesempenho[];
-        avaliacoesDesempenho?: AvaliacaoDesempenho[];
       };
-
-      const avaliacoesDisponiveis: AvaliacaoDesempenho[] =
-        dbExtra.avaliacoes ?? dbExtra.avaliacoesDesempenho ?? [];
 
       const destinatarios = obterEmailsFiscaisEGestor({
         contrato: contratoDaMedicao,
@@ -211,6 +305,149 @@ export default function RelatoriosPage() {
         'error',
         err instanceof Error ? err.message : 'Erro ao gerar ou enviar o relatório compilado.'
       );
+    } finally {
+      setGerando(null);
+    }
+  };
+
+  const gerarPdfRdoSelecionado = async () => {
+    const diario = diariosDisponiveis.find((d) => d.id === rdoSelecionadoId);
+    if (!diario) {
+      pushToast('error', 'Selecione um Diário de Obra (RDO) válido.');
+      return;
+    }
+    const contrato = db.contratos.find((c) => c.id === diario.contratoId);
+    if (!contrato) {
+      pushToast('error', 'Contrato do RDO não encontrado.');
+      return;
+    }
+
+    setGerando('RDO');
+    try {
+      await gerarPdfRdo({ diario, contrato, config: db.configuracoes });
+      pushToast('success', 'PDF do Diário de Obra (RDO) gerado e salvo.');
+    } finally {
+      setGerando(null);
+    }
+  };
+
+  const gerarPdfNcSelecionada = async () => {
+    const nc = ncs.find((n) => n.id === ncSelecionadaId);
+    if (!nc) {
+      pushToast('error', 'Selecione uma Não Conformidade válida.');
+      return;
+    }
+    const contrato = db.contratos.find((c) => c.id === nc.contratoId);
+    if (!contrato) {
+      pushToast('error', 'Contrato da Não Conformidade não encontrado.');
+      return;
+    }
+
+    setGerando('NC_ITEM');
+    try {
+      await gerarPdfNotificacaoNC({ nc, contrato, config: db.configuracoes });
+      pushToast('success', `PDF da Notificação ${nc.codigo} gerado e salvo.`);
+    } finally {
+      setGerando(null);
+    }
+  };
+
+  const gerarPdfGefispagSelecionado = async () => {
+    const processo = processosGefispag.find((p) => p.id === gefispagSelecionadoId);
+    if (!processo) {
+      pushToast('error', 'Selecione um processo GEFISPAG válido.');
+      return;
+    }
+    const contrato = db.contratos.find((c) => c.id === processo.contratoId);
+    if (!contrato) {
+      pushToast('error', 'Contrato do processo GEFISPAG não encontrado.');
+      return;
+    }
+    const medicao = db.medicoes.find((m) => m.id === processo.medicaoId);
+
+    setGerando('GEFISPAG');
+    try {
+      await gerarPdfGefispag({ processo, contrato, medicao, config: db.configuracoes });
+      pushToast('success', `PDF do processo ${processo.numeroProcesso} gerado e salvo.`);
+    } finally {
+      setGerando(null);
+    }
+  };
+
+  const gerarPdfTermoSelecionado = async () => {
+    const termo = termosRecebimento.find((t) => t.id === termoSelecionadoId);
+    if (!termo) {
+      pushToast('error', 'Selecione um Termo de Recebimento válido.');
+      return;
+    }
+    const contrato = db.contratos.find((c) => c.id === termo.contratoId);
+    if (!contrato) {
+      pushToast('error', 'Contrato do Termo de Recebimento não encontrado.');
+      return;
+    }
+
+    setGerando('TERMO');
+    try {
+      await gerarPdfTermoRecebimento({ termo, contrato, config: db.configuracoes });
+      pushToast('success', `PDF do Termo ${termo.numero} gerado e salvo.`);
+    } finally {
+      setGerando(null);
+    }
+  };
+
+  const gerarPdfFichaSelecionada = async () => {
+    const contrato = contratos.find((c) => c.id === fichaContratoId) ?? contratos[0];
+    if (!contrato) {
+      pushToast('error', 'Selecione um contrato válido para gerar a ficha.');
+      return;
+    }
+
+    setGerando('FICHA_CONTRATO');
+    try {
+      await gerarPdfFichaContrato({
+        contrato,
+        aditivos: db.aditivos.filter((a) => a.contratoId === contrato.id),
+        garantias: garantiasTodas.filter((g) => g.contratoId === contrato.id),
+        medicoes: db.medicoes.filter((m) => m.contratoId === contrato.id),
+        ncs: db.naoConformidades.filter((n) => n.contratoId === contrato.id),
+        config: db.configuracoes,
+      });
+      pushToast('success', `Ficha do Contrato ${contrato.numero} gerada e salva.`);
+    } finally {
+      setGerando(null);
+    }
+  };
+
+  const gerarPdfAvaliacaoSelecionada = async () => {
+    const avaliacao = avaliacoesDisponiveis.find((a) => a.id === avaliacaoSelecionadaId);
+    if (!avaliacao) {
+      pushToast('error', 'Selecione uma Avaliação de Desempenho válida.');
+      return;
+    }
+    const contrato = db.contratos.find((c) => c.id === avaliacao.contratoId);
+    if (!contrato) {
+      pushToast('error', 'Contrato da avaliação não encontrado.');
+      return;
+    }
+    const medicao =
+      db.medicoes.find((m) => m.id === avaliacao.medicaoId) ??
+      db.medicoes.find((m) => m.contratoId === contrato.id) ??
+      db.medicoes[0];
+    if (!medicao) {
+      pushToast('error', 'Nenhuma medição vinculada encontrada para gerar a avaliação.');
+      return;
+    }
+
+    setGerando('AVALIACAO');
+    try {
+      await gerarPdfAvaliacaoDesempenho({
+        avaliacao,
+        medicao,
+        contrato,
+        aditivos: db.aditivos,
+        config: db.configuracoes,
+      });
+      pushToast('success', 'PDF da Avaliação de Desempenho gerado e salvo.');
     } finally {
       setGerando(null);
     }
@@ -371,6 +608,212 @@ export default function RelatoriosPage() {
                   ? 'Gerando e enviando...'
                   : 'Gerar e Enviar Compilado'}
               </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Demais Relatórios e Documentos em PDF */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4 no-print">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">
+            Outros Relatórios e Documentos (RDO, Fotográfico, NCs, GEFISPAG, Termos e Fichas)
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Selecione o registro desejado e gere o respectivo PDF técnico-administrativo.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* Diário de Obras (RDO) */}
+          <div className="border border-slate-200 rounded-md p-3.5 space-y-2.5 bg-slate-50/50">
+            <div className="text-xs font-semibold text-slate-800">Diário de Obras (RDO)</div>
+            <select
+              value={rdoSelecionadoId}
+              onChange={(e) => setRdoSelecionadoId(e.target.value)}
+              disabled={diariosDisponiveis.length === 0 || gerando !== null}
+              aria-label="Selecionar RDO"
+              className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+            >
+              {diariosDisponiveis.length === 0 ? (
+                <option value="">Nenhum RDO disponível</option>
+              ) : (
+                diariosDisponiveis.map((d) => {
+                  const ctr = db.contratos.find((c) => c.id === d.contratoId);
+                  return (
+                    <option key={d.id} value={d.id}>
+                      {ctr ? `${ctr.numero} · ` : ''}RDO {formatDateBR(d.data)}
+                    </option>
+                  );
+                })
+              )}
+            </select>
+            <button
+              type="button"
+              disabled={gerando !== null || diariosDisponiveis.length === 0}
+              onClick={() => void gerarPdfRdoSelecionado()}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{gerando === 'RDO' ? 'Gerando...' : 'Gerar PDF RDO'}</span>
+            </button>
+          </div>
+
+          {/* Notificação de Não Conformidade */}
+          <div className="border border-slate-200 rounded-md p-3.5 space-y-2.5 bg-slate-50/50">
+            <div className="text-xs font-semibold text-slate-800">Notificação de NC</div>
+            <select
+              value={ncSelecionadaId}
+              onChange={(e) => setNcSelecionadaId(e.target.value)}
+              disabled={ncs.length === 0 || gerando !== null}
+              aria-label="Selecionar Não Conformidade"
+              className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+            >
+              {ncs.length === 0 ? (
+                <option value="">Nenhuma NC disponível</option>
+              ) : (
+                ncs.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.codigo} — {n.titulo}
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              disabled={gerando !== null || ncs.length === 0}
+              onClick={() => void gerarPdfNcSelecionada()}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#00897B] rounded-md hover:bg-[#007367] disabled:opacity-50"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{gerando === 'NC_ITEM' ? 'Gerando...' : 'Gerar PDF NC'}</span>
+            </button>
+          </div>
+
+          {/* Processo GEFISPAG */}
+          <div className="border border-slate-200 rounded-md p-3.5 space-y-2.5 bg-slate-50/50">
+            <div className="text-xs font-semibold text-slate-800">Processo GEFISPAG</div>
+            <select
+              value={gefispagSelecionadoId}
+              onChange={(e) => setGefispagSelecionadoId(e.target.value)}
+              disabled={processosGefispag.length === 0 || gerando !== null}
+              aria-label="Selecionar Processo GEFISPAG"
+              className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+            >
+              {processosGefispag.length === 0 ? (
+                <option value="">Nenhum processo disponível</option>
+              ) : (
+                processosGefispag.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.numeroProcesso} · NF {p.notaFiscal}
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              disabled={gerando !== null || processosGefispag.length === 0}
+              onClick={() => void gerarPdfGefispagSelecionado()}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{gerando === 'GEFISPAG' ? 'Gerando...' : 'Gerar PDF GEFISPAG'}</span>
+            </button>
+          </div>
+
+          {/* Termo de Recebimento */}
+          <div className="border border-slate-200 rounded-md p-3.5 space-y-2.5 bg-slate-50/50">
+            <div className="text-xs font-semibold text-slate-800">Termo de Recebimento</div>
+            <select
+              value={termoSelecionadoId}
+              onChange={(e) => setTermoSelecionadoId(e.target.value)}
+              disabled={termosRecebimento.length === 0 || gerando !== null}
+              aria-label="Selecionar Termo de Recebimento"
+              className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+            >
+              {termosRecebimento.length === 0 ? (
+                <option value="">Nenhum termo disponível</option>
+              ) : (
+                termosRecebimento.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.numero} ({t.tipo})
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              disabled={gerando !== null || termosRecebimento.length === 0}
+              onClick={() => void gerarPdfTermoSelecionado()}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#00897B] rounded-md hover:bg-[#007367] disabled:opacity-50"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{gerando === 'TERMO' ? 'Gerando...' : 'Gerar PDF Termo'}</span>
+            </button>
+          </div>
+
+          {/* Ficha do Contrato */}
+          <div className="border border-slate-200 rounded-md p-3.5 space-y-2.5 bg-slate-50/50">
+            <div className="text-xs font-semibold text-slate-800">Ficha do Contrato</div>
+            <select
+              value={fichaContratoId}
+              onChange={(e) => setFichaContratoId(e.target.value)}
+              disabled={contratos.length === 0 || gerando !== null}
+              aria-label="Selecionar Contrato para Ficha"
+              className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+            >
+              {contratos.length === 0 ? (
+                <option value="">Nenhum contrato disponível</option>
+              ) : (
+                contratos.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Contrato {c.numero} — {c.contratada}
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              disabled={gerando !== null || contratos.length === 0}
+              onClick={() => void gerarPdfFichaSelecionada()}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{gerando === 'FICHA_CONTRATO' ? 'Gerando...' : 'Gerar Ficha PDF'}</span>
+            </button>
+          </div>
+
+          {/* Avaliação de Desempenho */}
+          <div className="border border-slate-200 rounded-md p-3.5 space-y-2.5 bg-slate-50/50">
+            <div className="text-xs font-semibold text-slate-800">Avaliação de Desempenho</div>
+            <select
+              value={avaliacaoSelecionadaId}
+              onChange={(e) => setAvaliacaoSelecionadaId(e.target.value)}
+              disabled={avaliacoesDisponiveis.length === 0 || gerando !== null}
+              aria-label="Selecionar Avaliação de Desempenho"
+              className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+            >
+              {avaliacoesDisponiveis.length === 0 ? (
+                <option value="">Nenhuma avaliação disponível</option>
+              ) : (
+                avaliacoesDisponiveis.map((av) => {
+                  const ctr = db.contratos.find((c) => c.id === av.contratoId);
+                  return (
+                    <option key={av.id} value={av.id}>
+                      {ctr ? `Ctr ${ctr.numero} · ` : ''}Avaliação {formatDateBR(av.dataAvaliacao)}
+                    </option>
+                  );
+                })
+              )}
+            </select>
+            <button
+              type="button"
+              disabled={gerando !== null || avaliacoesDisponiveis.length === 0}
+              onClick={() => void gerarPdfAvaliacaoSelecionada()}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#00897B] rounded-md hover:bg-[#007367] disabled:opacity-50"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{gerando === 'AVALIACAO' ? 'Gerando...' : 'Gerar PDF Avaliação'}</span>
             </button>
           </div>
         </div>
