@@ -148,8 +148,12 @@ export default function RelatoriosPage() {
     try {
       const dbExtra = db as typeof db & {
         usuariosContrato?: UsuarioContratoEmail[];
+        avaliacoes?: AvaliacaoDesempenho[];
         avaliacoesDesempenho?: AvaliacaoDesempenho[];
       };
+
+      const avaliacoesDisponiveis: AvaliacaoDesempenho[] =
+        dbExtra.avaliacoes ?? dbExtra.avaliacoesDesempenho ?? [];
 
       const destinatarios = obterEmailsFiscaisEGestor({
         contrato: contratoDaMedicao,
@@ -157,12 +161,17 @@ export default function RelatoriosPage() {
         usuariosContrato: dbExtra.usuariosContrato ?? [],
       });
 
+      const medicaoCompleta = {
+        ...medicaoAtiva,
+        fotos: Array.isArray(medicaoAtiva.fotos) ? medicaoAtiva.fotos : [],
+      };
+
       const gerado = await gerarPdfRelatorioCompiladoMedicao({
         db,
         contrato: contratoDaMedicao,
-        medicao: medicaoAtiva,
+        medicao: medicaoCompleta,
         aditivos: db.aditivos,
-        avaliacoes: dbExtra.avaliacoesDesempenho ?? [],
+        avaliacoes: avaliacoesDisponiveis,
         ncs: db.naoConformidades,
         destinatariosEmails: destinatarios,
       });
@@ -445,6 +454,7 @@ export default function RelatoriosPage() {
           ))}
         </div>
       </div>
+
       {/* Campos de Assinatura Física nos Relatórios */}
       <AssinaturasPanel
         titulo="Campos de Assinatura Física nos Relatórios"
