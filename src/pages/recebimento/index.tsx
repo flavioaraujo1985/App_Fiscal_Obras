@@ -269,7 +269,7 @@ export default function RecebimentoPage() {
             rows={12}
             value={observacoes}
             onChange={(e) => setObservacoes(e.target.value)}
-            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
+            className="w-full px-3 py-2 text-sm text-justify border border-slate-300 rounded-md leading-relaxed"
           />
         </div>
 
@@ -366,7 +366,7 @@ export default function RecebimentoPage() {
                 </div>
               </div>
 
-              <p className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded p-3 whitespace-pre-line">
+              <p className="text-sm text-slate-700 text-justify bg-slate-50 border border-slate-200 rounded p-3 whitespace-pre-line">
                 {rec.observacoes}
               </p>
 
@@ -495,7 +495,7 @@ export default function RecebimentoPage() {
                 rows={8}
                 value={editObservacoes}
                 onChange={(e) => setEditObservacoes(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
+                className="w-full px-3 py-2 text-sm text-justify border border-slate-300 rounded-md leading-relaxed"
               />
             </div>
 
