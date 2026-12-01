@@ -78,9 +78,71 @@ function temCoordenadasValidas(lat: number, lng: number): boolean {
   );
 }
 
-function gerarImagemMapaPontosGps(
+function latLngToWorldPixel(lat: number, lng: number, zoom: number): { x: number; y: number } {
+  const tileSize = 256;
+  const scale = tileSize * Math.pow(2, zoom);
+  const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+  const x = ((lng + 180) / 360) * scale;
+  const rad = (clampedLat * Math.PI) / 180;
+  const y =
+    ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * scale;
+  return { x, y };
+}
+
+function escolherZoomOsm(
+  minLat: number,
+  maxLat: number,
+  minLng: number,
+  maxLng: number,
+  targetW: number,
+  targetH: number
+): number {
+  const safeMinLat = Math.max(-85.05112878, Math.min(85.05112878, minLat));
+  const safeMaxLat = Math.max(-85.05112878, Math.min(85.05112878, maxLat));
+
+  for (let z = 18; z >= 10; z -= 1) {
+    const p1 = latLngToWorldPixel(safeMaxLat, minLng, z);
+    const p2 = latLngToWorldPixel(safeMinLat, maxLng, z);
+    const spanX = Math.abs(p2.x - p1.x);
+    const spanY = Math.abs(p2.y - p1.y);
+    if (spanX <= targetW * 0.72 && spanY <= targetH * 0.72) {
+      return z;
+    }
+  }
+  return 16;
+}
+
+function carregarTileOsm(z: number, x: number, y: number): Promise<HTMLImageElement | null> {
+  const maxTile = Math.pow(2, z);
+  const wrappedX = ((x % maxTile) + maxTile) % maxTile;
+  if (y < 0 || y >= maxTile) return Promise.resolve(null);
+
+  const subDomains = ['a', 'b', 'c'];
+  const sub = subDomains[Math.abs(wrappedX + y) % subDomains.length];
+  const url = `https://${sub}.tile.openstreetmap.org/${z}/${wrappedX}/${y}.png`;
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timer = window.setTimeout(() => {
+      resolve(null);
+    }, 3500);
+
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+async function gerarImagemMapaPontosGps(
   fotos: FotoPdfItem[]
-): { dataUrl: string; pontos: PontoMapaFoto[] } | null {
+): Promise<{ dataUrl: string; pontos: PontoMapaFoto[] } | null> {
   const pontos: PontoMapaFoto[] = [];
   fotos.forEach((f, idx) => {
     const lat = Number(f.latitude);
@@ -134,27 +196,102 @@ function gerarImagemMapaPontosGps(
   const midLat = (minLat + maxLat) / 2;
   const midLng = (minLng + maxLng) / 2;
 
+  const zoom = escolherZoomOsm(
+    midLat - spanLat / 2,
+    midLat + spanLat / 2,
+    midLng - spanLng / 2,
+    midLng + spanLng / 2,
+    plotW,
+    plotH
+  );
+
+  const centerWorld = latLngToWorldPixel(midLat, midLng, zoom);
   const marginFactor = 1.25;
-  const halfLat = (spanLat * marginFactor) / 2;
-  const halfLng = (spanLng * marginFactor) / 2;
+  const boundMinLng = midLng - (spanLng * marginFactor) / 2;
+  const boundMaxLng = midLng + (spanLng * marginFactor) / 2;
+  const boundMinLat = midLat - (spanLat * marginFactor) / 2;
+  const boundMaxLat = midLat + (spanLat * marginFactor) / 2;
 
-  const boundMinLat = midLat - halfLat;
-  const boundMaxLat = midLat + halfLat;
-  const boundMinLng = midLng - halfLng;
-  const boundMaxLng = midLng + halfLng;
+  const topLeftWorld = latLngToWorldPixel(boundMaxLat, boundMinLng, zoom);
+  const bottomRightWorld = latLngToWorldPixel(boundMinLat, boundMaxLng, zoom);
 
-  const toX = (lng: number) =>
-    padLeft + ((lng - boundMinLng) / (boundMaxLng - boundMinLng || 1)) * plotW;
-  const toY = (lat: number) =>
-    padTop + (1 - (lat - boundMinLat) / (boundMaxLat - boundMinLat || 1)) * plotH;
+  const worldSpanX = Math.max(bottomRightWorld.x - topLeftWorld.x, 1);
+  const worldSpanY = Math.max(bottomRightWorld.y - topLeftWorld.y, 1);
+  const pxPerWorldX = plotW / worldSpanX;
+  const pxPerWorldY = plotH / worldSpanY;
+
+  const toCanvasFromWorld = (wx: number, wy: number) => ({
+    x: padLeft + (wx - topLeftWorld.x) * pxPerWorldX,
+    y: padTop + (wy - topLeftWorld.y) * pxPerWorldY,
+  });
+
+  const toX = (lng: number) => {
+    const p = latLngToWorldPixel(midLat, lng, zoom);
+    return padLeft + (p.x - topLeftWorld.x) * pxPerWorldX;
+  };
+  const toY = (lat: number) => {
+    const p = latLngToWorldPixel(lat, midLng, zoom);
+    return padTop + (p.y - topLeftWorld.y) * pxPerWorldY;
+  };
 
   // Fundo do mapa
   ctx.fillStyle = '#F1F5F9';
   ctx.fillRect(0, 0, width, height);
 
-  // Área de plotagem
-  ctx.fillStyle = '#E2E8F0';
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(padLeft, padTop, plotW, plotH);
+  ctx.clip();
+
+  ctx.fillStyle = '#E5E7EB';
   ctx.fillRect(padLeft, padTop, plotW, plotH);
+
+  const tileSize = 256;
+  const minTileX = Math.floor(topLeftWorld.x / tileSize);
+  const maxTileX = Math.floor(bottomRightWorld.x / tileSize);
+  const minTileY = Math.floor(topLeftWorld.y / tileSize);
+  const maxTileY = Math.floor(bottomRightWorld.y / tileSize);
+
+  const tileTasks: Array<{ tx: number; ty: number; promise: Promise<HTMLImageElement | null> }> = [];
+  for (let ty = minTileY; ty <= maxTileY; ty += 1) {
+    for (let tx = minTileX; tx <= maxTileX; tx += 1) {
+      tileTasks.push({
+        tx,
+        ty,
+        promise: carregarTileOsm(zoom, tx, ty),
+      });
+    }
+  }
+
+  let tilesCarregados = 0;
+  const tileResults = await Promise.all(tileTasks.map((t) => t.promise));
+
+  tileTasks.forEach((task, idx) => {
+    const img = tileResults[idx];
+    const wStartX = task.tx * tileSize;
+    const wStartY = task.ty * tileSize;
+    const cPos = toCanvasFromWorld(wStartX, wStartY);
+    const cW = tileSize * pxPerWorldX;
+    const cH = tileSize * pxPerWorldY;
+
+    if (img) {
+      tilesCarregados += 1;
+      ctx.drawImage(img, cPos.x, cPos.y, cW + 0.6, cH + 0.6);
+    } else {
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillRect(cPos.x, cPos.y, cW, cH);
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cPos.x, cPos.y, cW, cH);
+    }
+  });
+
+  if (tilesCarregados === 0) {
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(padLeft, padTop, plotW, plotH);
+  }
+
+  ctx.restore();
 
   // Grade interna e rótulos de coordenadas
   const linhasGrade = 5;
@@ -166,7 +303,7 @@ function gerarImagemMapaPontosGps(
     const gy = padTop + frac * plotH;
     const latVal = boundMaxLat - frac * (boundMaxLat - boundMinLat);
 
-    ctx.strokeStyle = '#CBD5E1';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(padLeft, gy);
@@ -184,7 +321,7 @@ function gerarImagemMapaPontosGps(
     const gx = padLeft + frac * plotW;
     const lngVal = boundMinLng + frac * (boundMaxLng - boundMinLng);
 
-    ctx.strokeStyle = '#CBD5E1';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(gx, padTop);
@@ -196,7 +333,6 @@ function gerarImagemMapaPontosGps(
     ctx.fillText(lngVal.toFixed(5), gx, padTop + plotH + 8);
   }
 
-  // Borda da área do mapa
   ctx.strokeStyle = '#64748B';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(padLeft, padTop, plotW, plotH);
@@ -207,12 +343,12 @@ function gerarImagemMapaPontosGps(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    `CROQUI DE GEORREFERENCIAMENTO · ${pontos.length} PONTO(S) REGISTRADO(S)`,
+    `MAPA OPENSTREETMAP · ${pontos.length} PONTO(S) GEORREFERENCIADO(S) (Z${zoom})`,
     padLeft,
     20
   );
 
-  // Rosa / seta Norte (N)
+  // Seta Norte (N)
   const northX = padLeft + plotW - 24;
   const northY = padTop + 26;
   ctx.fillStyle = '#FFFFFF';
@@ -256,7 +392,7 @@ function gerarImagemMapaPontosGps(
     const py = toY(p.latitude);
     const radius = 15;
 
-    ctx.fillStyle = 'rgba(0, 74, 143, 0.18)';
+    ctx.fillStyle = 'rgba(0, 74, 143, 0.22)';
     ctx.beginPath();
     ctx.arc(px, py, radius + 5, 0, Math.PI * 2);
     ctx.fill();
@@ -275,23 +411,29 @@ function gerarImagemMapaPontosGps(
     ctx.textBaseline = 'middle';
     ctx.fillText(p.rotulo, px, py + 0.5);
 
-    // Etiqueta próxima ao marcador
     const labelText = `F${p.rotulo}`;
     const offsetX = idx % 2 === 0 ? 19 : -19;
     const offsetY = idx % 2 === 0 ? -14 : 16;
-    ctx.fillStyle = '#0F172A';
+
     ctx.font = 'bold 12px monospace';
     ctx.textAlign = offsetX > 0 ? 'left' : 'right';
+    const textW = ctx.measureText(labelText).width;
+    const boxX = offsetX > 0 ? px + offsetX - 2 : px + offsetX - textW - 2;
+    const boxY = py + offsetY - 7;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.fillRect(boxX, boxY, textW + 4, 14);
+
+    ctx.fillStyle = '#0F172A';
     ctx.fillText(labelText, px + offsetX, py + offsetY);
   });
 
-  // Legenda inferior
+  // Atribuição OpenStreetMap e legenda inferior
   ctx.fillStyle = '#475569';
   ctx.font = '12px sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    'Coordenadas em graus decimais (WGS84) · Marcadores numerados correspondem aos quadros fotográficos.',
+    'Fonte do mapa: © OpenStreetMap contributors · Coordenadas em graus decimais (WGS84).',
     padLeft,
     height - 14
   );
@@ -305,15 +447,16 @@ function gerarImagemMapaPontosGps(
 async function drawMapaPontosGpsBlock(
   doc: jsPDF,
   startY: number,
-  fotos: FotoPdfItem[]
+  fotos: FotoPdfItem[],
+  maxContentY = 278
 ): Promise<number> {
-  const mapa = gerarImagemMapaPontosGps(fotos);
+  const mapa = await gerarImagemMapaPontosGps(fotos);
   if (!mapa) return startY;
 
   let y = startY + 8;
   const blocoMapaAltura = 88;
 
-  if (y + blocoMapaAltura + 18 > 278) {
+  if (y + blocoMapaAltura + 18 > maxContentY) {
     doc.addPage();
     y = 20;
   }
@@ -322,7 +465,7 @@ async function drawMapaPontosGpsBlock(
   doc.setFontSize(10.5);
   doc.setTextColor(0, 74, 143);
   doc.text(
-    `MAPA DE PONTOS GEORREFERENCIADOS (${mapa.pontos.length} ponto(s))`,
+    `MAPA OPENSTREETMAP · PONTOS GEORREFERENCIADOS (${mapa.pontos.length} ponto(s))`,
     14,
     y
   );
@@ -340,6 +483,7 @@ async function drawMapaPontosGpsBlock(
 
   autoTable(doc, {
     startY: y,
+    margin: { bottom: 297 - maxContentY },
     theme: 'grid',
     styles: { fontSize: 7.8, cellPadding: 1.8 },
     headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
@@ -457,12 +601,13 @@ async function drawFotosBlock(
   doc: jsPDF,
   startY: number,
   fotos: FotoPdfItem[],
-  tituloSecao = 'REGISTRO FOTOGRÁFICO GEORREFERENCIADO'
+  tituloSecao = 'REGISTRO FOTOGRÁFICO GEORREFERENCIADO',
+  maxContentY = 276
 ): Promise<number> {
   if (fotos.length === 0) return startY;
 
   let y = startY + 8;
-  if (y > 205) {
+  if (y > maxContentY - 70) {
     doc.addPage();
     y = 20;
   }
@@ -482,7 +627,7 @@ async function drawFotosBlock(
     const descLines = doc.splitTextToSize(f.descricao || 'Sem observação registrada.', 92);
     const dynamicH = Math.max(66, 38 + descLines.length * 4 + 6);
 
-    if (y + dynamicH > 276) {
+    if (y + dynamicH > maxContentY) {
       doc.addPage();
       y = 20;
     }
@@ -947,6 +1092,74 @@ interface SignerField {
   nome: string;
   cargo: string;
   registro?: string;
+}
+
+function drawAssinaturasEmTodasAsPaginas(
+  doc: jsPDF,
+  assinaturas: AssinaturaEletronica[],
+  fallbackSigners: SignerField[]
+): void {
+  const signers: SignerField[] =
+    assinaturas.length > 0
+      ? assinaturas.map((a) => ({ nome: a.nome, cargo: a.cargo, registro: a.registro }))
+      : fallbackSigners;
+
+  const pageCount = doc.getNumberOfPages();
+  const cols = Math.min(Math.max(signers.length, 1), 2);
+  const gap = 6;
+  const usableW = 182;
+  const cardW = cols === 1 ? usableW : (usableW - gap) / 2;
+  const cardH = 22;
+  const footerTopY = 260;
+
+  for (let p = 1; p <= pageCount; p += 1) {
+    doc.setPage(p);
+
+    doc.setFillColor(255, 255, 255);
+    doc.rect(12, footerTopY - 2, 186, 35, 'F');
+
+    doc.setDrawColor(203, 213, 225);
+    doc.line(14, footerTopY, 196, footerTopY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(0, 74, 143);
+    doc.text('ASSINATURAS', 14, footerTopY + 4);
+
+    const yCards = footerTopY + 5.5;
+    for (let idx = 0; idx < Math.min(signers.length, 2); idx += 1) {
+      const s = signers[idx];
+      const x = 14 + idx * (cardW + gap);
+
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(x, yCards, cardW, cardH, 1.5, 1.5, 'D');
+
+      doc.setDrawColor(100, 116, 139);
+      doc.line(x + 5, yCards + 11.5, x + cardW - 5, yCards + 11.5);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(15, 23, 42);
+      const nomeText = doc.splitTextToSize(s.nome, cardW - 8)[0] ?? s.nome;
+      doc.text(nomeText, x + cardW / 2, yCards + 15.2, { align: 'center' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.8);
+      doc.setTextColor(71, 85, 105);
+      const registroLimpo = (s.registro || '').trim();
+      const nomeLimpo = (s.nome || '').trim();
+      const mostrarRegistro =
+        registroLimpo && registroLimpo.toLowerCase() !== nomeLimpo.toLowerCase();
+      const desc = mostrarRegistro ? `${s.cargo} · ${registroLimpo}` : s.cargo;
+      const descText = doc.splitTextToSize(desc, cardW - 8)[0] ?? desc;
+      doc.text(descText, x + cardW / 2, yCards + 19.3, { align: 'center' });
+    }
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(148, 163, 184);
+    doc.text(`FiscalObra Pro · Página ${p} de ${pageCount}`, 14, 290);
+  }
 }
 
 function drawCamposAssinaturaFisica(
@@ -1875,11 +2088,13 @@ export async function gerarPdfRelatorioFotografico(params: {
     fileName,
   } = params;
 
+  const maxContentY = 252;
   const doc = new jsPDF();
   let y = addHeader(doc, config, titulo, subtitulo);
 
   autoTable(doc, {
     startY: y + 2,
+    margin: { bottom: 297 - maxContentY },
     theme: 'grid',
     styles: { fontSize: 8.5, cellPadding: 2.5 },
     body: [
@@ -1893,19 +2108,21 @@ export async function gerarPdfRelatorioFotografico(params: {
 
   if (fotos.length === 0) {
     y += 10;
+    if (y > maxContentY) {
+      doc.addPage();
+      y = 20;
+    }
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.setTextColor(71, 85, 105);
     doc.text('Nenhuma fotografia registrada para os critérios selecionados.', 14, y);
-    y += 6;
   } else {
-    y = await drawMapaPontosGpsBlock(doc, y, fotos);
-    y = await drawFotosBlock(doc, y, fotos, 'REGISTROS FOTOGRÁFICOS DETALHADOS');
+    y = await drawMapaPontosGpsBlock(doc, y, fotos, maxContentY);
+    await drawFotosBlock(doc, y, fotos, 'REGISTROS FOTOGRÁFICOS DETALHADOS', maxContentY);
   }
 
-  drawCamposAssinaturaFisica(
+  drawAssinaturasEmTodasAsPaginas(
     doc,
-    y,
     assinaturas,
     fallbackSigners.length > 0
       ? fallbackSigners
