@@ -8,6 +8,10 @@ import type {
 const KEY_PERFIS = 'fiscalobra_perfis_usuario_v1';
 const KEY_VINCULOS = 'fiscalobra_contrato_usuarios_v1';
 
+export type PerfilUsuarioComSecundario = PerfilUsuario & {
+  emailSecundario?: string;
+};
+
 function gerarId(prefixo: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefixo}-${crypto.randomUUID()}`;
@@ -15,18 +19,18 @@ function gerarId(prefixo: string): string {
   return `${prefixo}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function listarPerfisUsuario(): PerfilUsuario[] {
+export function listarPerfisUsuario(): PerfilUsuarioComSecundario[] {
   try {
     const raw = localStorage.getItem(KEY_PERFIS);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as PerfilUsuario[]) : [];
+    return Array.isArray(parsed) ? (parsed as PerfilUsuarioComSecundario[]) : [];
   } catch {
     return [];
   }
 }
 
-export function salvarPerfisUsuario(perfis: PerfilUsuario[]): void {
+export function salvarPerfisUsuario(perfis: PerfilUsuarioComSecundario[]): void {
   try {
     localStorage.setItem(KEY_PERFIS, JSON.stringify(perfis));
   } catch {
@@ -38,6 +42,7 @@ export function criarOuAtualizarPerfilUsuario(dados: {
   id?: string;
   nomeCompleto: string;
   email: string;
+  emailSecundario?: string;
   perfil: PerfilSistema;
   cargo?: string;
   registroProfissional?: string;
@@ -45,9 +50,15 @@ export function criarOuAtualizarPerfilUsuario(dados: {
   lotacao?: string;
   portaria?: string;
   ativo: boolean;
-}): { ok: boolean; erro?: string; perfil?: PerfilUsuario; lista: PerfilUsuario[] } {
+}): {
+  ok: boolean;
+  erro?: string;
+  perfil?: PerfilUsuarioComSecundario;
+  lista: PerfilUsuarioComSecundario[];
+} {
   const nomeLimpo = dados.nomeCompleto.trim();
   const emailLimpo = dados.email.trim().toLowerCase();
+  const emailSecundarioLimpo = dados.emailSecundario?.trim().toLowerCase() || undefined;
   const portariaLimpa = dados.portaria?.trim() || undefined;
 
   if (!nomeLimpo || !emailLimpo) {
@@ -60,7 +71,10 @@ export function criarOuAtualizarPerfilUsuario(dados: {
 
   const atual = listarPerfisUsuario();
   const emailDuplicado = atual.find(
-    (u) => u.email.trim().toLowerCase() === emailLimpo && u.id !== dados.id
+    (u) =>
+      (u.email.trim().toLowerCase() === emailLimpo ||
+        (u.emailSecundario && u.emailSecundario.trim().toLowerCase() === emailLimpo)) &&
+      u.id !== dados.id
   );
   if (emailDuplicado) {
     return {
@@ -95,10 +109,11 @@ export function criarOuAtualizarPerfilUsuario(dados: {
       };
     }
 
-    const atualizadoItem: PerfilUsuario = {
+    const atualizadoItem: PerfilUsuarioComSecundario = {
       ...existente,
       nomeCompleto: nomeLimpo,
       email: emailLimpo,
+      emailSecundario: emailSecundarioLimpo,
       perfil: dados.perfil,
       cargo: dados.cargo?.trim() || undefined,
       registroProfissional: dados.registroProfissional?.trim() || undefined,
@@ -125,10 +140,11 @@ export function criarOuAtualizarPerfilUsuario(dados: {
     return { ok: true, perfil: atualizadoItem, lista: novaLista };
   }
 
-  const novoItem: PerfilUsuario = {
+  const novoItem: PerfilUsuarioComSecundario = {
     id: gerarId('usr'),
     nomeCompleto: nomeLimpo,
     email: emailLimpo,
+    emailSecundario: emailSecundarioLimpo,
     perfil: dados.perfil,
     cargo: dados.cargo?.trim() || undefined,
     registroProfissional: dados.registroProfissional?.trim() || undefined,
@@ -148,7 +164,7 @@ export function criarOuAtualizarPerfilUsuario(dados: {
 export function excluirPerfilUsuario(usuarioId: string): {
   ok: boolean;
   erro?: string;
-  lista: PerfilUsuario[];
+  lista: PerfilUsuarioComSecundario[];
 } {
   const atual = listarPerfisUsuario();
   const alvo = atual.find((u) => u.id === usuarioId);
