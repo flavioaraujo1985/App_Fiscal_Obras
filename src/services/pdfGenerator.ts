@@ -54,6 +54,308 @@ interface DocumentoEvidenciaPdfItem {
   nomeArquivo?: string;
 }
 
+interface PontoMapaFoto {
+  indice: number;
+  rotulo: string;
+  latitude: number;
+  longitude: number;
+  categoria: string;
+  descricao: string;
+  dataHora: string;
+}
+
+function temCoordenadasValidas(lat: number, lng: number): boolean {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180 &&
+    (lat !== 0 || lng !== 0)
+  );
+}
+
+function gerarImagemMapaPontosGps(
+  fotos: FotoPdfItem[]
+): { dataUrl: string; pontos: PontoMapaFoto[] } | null {
+  const pontos: PontoMapaFoto[] = [];
+  fotos.forEach((f, idx) => {
+    const lat = Number(f.latitude);
+    const lng = Number(f.longitude);
+    if (temCoordenadasValidas(lat, lng)) {
+      const numeroStr = (idx + 1).toString().padStart(2, '0');
+      pontos.push({
+        indice: idx + 1,
+        rotulo: numeroStr,
+        latitude: lat,
+        longitude: lng,
+        categoria: f.categoria,
+        descricao: f.descricao,
+        dataHora: f.dataHora,
+      });
+    }
+  });
+
+  if (pontos.length === 0) return null;
+
+  const width = 1200;
+  const height = 540;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const padLeft = 78;
+  const padRight = 28;
+  const padTop = 44;
+  const padBottom = 56;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  let minLat = pontos[0].latitude;
+  let maxLat = pontos[0].latitude;
+  let minLng = pontos[0].longitude;
+  let maxLng = pontos[0].longitude;
+
+  for (const p of pontos) {
+    if (p.latitude < minLat) minLat = p.latitude;
+    if (p.latitude > maxLat) maxLat = p.latitude;
+    if (p.longitude < minLng) minLng = p.longitude;
+    if (p.longitude > maxLng) maxLng = p.longitude;
+  }
+
+  const minSpan = 0.002;
+  const spanLat = Math.max(maxLat - minLat, minSpan);
+  const spanLng = Math.max(maxLng - minLng, minSpan);
+  const midLat = (minLat + maxLat) / 2;
+  const midLng = (minLng + maxLng) / 2;
+
+  const marginFactor = 1.25;
+  const halfLat = (spanLat * marginFactor) / 2;
+  const halfLng = (spanLng * marginFactor) / 2;
+
+  const boundMinLat = midLat - halfLat;
+  const boundMaxLat = midLat + halfLat;
+  const boundMinLng = midLng - halfLng;
+  const boundMaxLng = midLng + halfLng;
+
+  const toX = (lng: number) =>
+    padLeft + ((lng - boundMinLng) / (boundMaxLng - boundMinLng || 1)) * plotW;
+  const toY = (lat: number) =>
+    padTop + (1 - (lat - boundMinLat) / (boundMaxLat - boundMinLat || 1)) * plotH;
+
+  // Fundo do mapa
+  ctx.fillStyle = '#F1F5F9';
+  ctx.fillRect(0, 0, width, height);
+
+  // Área de plotagem
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fillRect(padLeft, padTop, plotW, plotH);
+
+  // Grade interna e rótulos de coordenadas
+  const linhasGrade = 5;
+  ctx.font = '600 13px monospace';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i <= linhasGrade; i += 1) {
+    const frac = i / linhasGrade;
+    const gy = padTop + frac * plotH;
+    const latVal = boundMaxLat - frac * (boundMaxLat - boundMinLat);
+
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padLeft, gy);
+    ctx.lineTo(padLeft + plotW, gy);
+    ctx.stroke();
+
+    ctx.fillStyle = '#334155';
+    ctx.textAlign = 'right';
+    ctx.fillText(latVal.toFixed(5), padLeft - 8, gy);
+  }
+
+  ctx.textBaseline = 'top';
+  for (let j = 0; j <= linhasGrade; j += 1) {
+    const frac = j / linhasGrade;
+    const gx = padLeft + frac * plotW;
+    const lngVal = boundMinLng + frac * (boundMaxLng - boundMinLng);
+
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(gx, padTop);
+    ctx.lineTo(gx, padTop + plotH);
+    ctx.stroke();
+
+    ctx.fillStyle = '#334155';
+    ctx.textAlign = 'center';
+    ctx.fillText(lngVal.toFixed(5), gx, padTop + plotH + 8);
+  }
+
+  // Borda da área do mapa
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(padLeft, padTop, plotW, plotH);
+
+  // Cabeçalho do mapa
+  ctx.fillStyle = '#0F172A';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    `CROQUI DE GEORREFERENCIAMENTO · ${pontos.length} PONTO(S) REGISTRADO(S)`,
+    padLeft,
+    20
+  );
+
+  // Rosa / seta Norte (N)
+  const northX = padLeft + plotW - 24;
+  const northY = padTop + 26;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(northX, northY, 16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#004A8F';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('N', northX, northY - 2);
+  ctx.beginPath();
+  ctx.moveTo(northX, northY - 12);
+  ctx.lineTo(northX - 4, northY - 6);
+  ctx.lineTo(northX + 4, northY - 6);
+  ctx.closePath();
+  ctx.fill();
+
+  // Linha tracejada conectando os pontos na sequência
+  if (pontos.length > 1) {
+    ctx.strokeStyle = '#004A8F';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    pontos.forEach((p, idx) => {
+      const px = toX(p.longitude);
+      const py = toY(p.latitude);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Marcadores numerados de cada foto
+  pontos.forEach((p, idx) => {
+    const px = toX(p.longitude);
+    const py = toY(p.latitude);
+    const radius = 15;
+
+    ctx.fillStyle = 'rgba(0, 74, 143, 0.18)';
+    ctx.beginPath();
+    ctx.arc(px, py, radius + 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#004A8F';
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(px, py, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(p.rotulo, px, py + 0.5);
+
+    // Etiqueta próxima ao marcador
+    const labelText = `F${p.rotulo}`;
+    const offsetX = idx % 2 === 0 ? 19 : -19;
+    const offsetY = idx % 2 === 0 ? -14 : 16;
+    ctx.fillStyle = '#0F172A';
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = offsetX > 0 ? 'left' : 'right';
+    ctx.fillText(labelText, px + offsetX, py + offsetY);
+  });
+
+  // Legenda inferior
+  ctx.fillStyle = '#475569';
+  ctx.font = '12px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    'Coordenadas em graus decimais (WGS84) · Marcadores numerados correspondem aos quadros fotográficos.',
+    padLeft,
+    height - 14
+  );
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    pontos,
+  };
+}
+
+async function drawMapaPontosGpsBlock(
+  doc: jsPDF,
+  startY: number,
+  fotos: FotoPdfItem[]
+): Promise<number> {
+  const mapa = gerarImagemMapaPontosGps(fotos);
+  if (!mapa) return startY;
+
+  let y = startY + 8;
+  const blocoMapaAltura = 88;
+
+  if (y + blocoMapaAltura + 18 > 278) {
+    doc.addPage();
+    y = 20;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(0, 74, 143);
+  doc.text(
+    `MAPA DE PONTOS GEORREFERENCIADOS (${mapa.pontos.length} ponto(s))`,
+    14,
+    y
+  );
+  y += 4;
+
+  const imgX = 14;
+  const imgW = 182;
+  const imgH = (imgW * 540) / 1200;
+
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(imgX, y, imgW, imgH, 2, 2, 'S');
+  doc.addImage(mapa.dataUrl, 'PNG', imgX + 0.5, y + 0.5, imgW - 1, imgH - 1);
+
+  y += imgH + 4;
+
+  autoTable(doc, {
+    startY: y,
+    theme: 'grid',
+    styles: { fontSize: 7.8, cellPadding: 1.8 },
+    headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
+    head: [['Ponto', 'Categoria / Etapa', 'Latitude', 'Longitude', 'Data / Hora']],
+    body: mapa.pontos.map((p) => [
+      `Foto ${p.rotulo}`,
+      p.categoria,
+      p.latitude.toFixed(6),
+      p.longitude.toFixed(6),
+      formatDateTimeBR(p.dataHora),
+    ]),
+  });
+
+  return getLastTableY(doc, y + 16);
+}
+
 function ordenarParalisacoesPdf(lista: RegistroParalisacao[]): RegistroParalisacao[] {
   return [...lista].sort((a, b) => {
     const cmpData = (a.data || '').localeCompare(b.data || '');
@@ -1597,6 +1899,7 @@ export async function gerarPdfRelatorioFotografico(params: {
     doc.text('Nenhuma fotografia registrada para os critérios selecionados.', 14, y);
     y += 6;
   } else {
+    y = await drawMapaPontosGpsBlock(doc, y, fotos);
     y = await drawFotosBlock(doc, y, fotos, 'REGISTROS FOTOGRÁFICOS DETALHADOS');
   }
 
