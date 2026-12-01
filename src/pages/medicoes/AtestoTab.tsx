@@ -1,5 +1,5 @@
 import { DownloadCloud, FileCheck2, Plus, RotateCcw, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { AssinaturaEletronica, Contrato, Medicao } from '../../types';
@@ -68,6 +68,24 @@ function lerArrayStorage<T>(chave: string): T[] {
   }
 }
 
+function ehPapelFiscalOuGestor(papel?: string, cargo?: string): boolean {
+  const papelNorm = (papel ?? '').trim().toUpperCase();
+  if (
+    papelNorm === 'FISCAL_TITULAR' ||
+    papelNorm === 'FISCAL_SUBSTITUTO' ||
+    papelNorm === 'GESTOR_CONTRATO' ||
+    papelNorm.includes('FISCAL') ||
+    papelNorm.includes('GESTOR')
+  ) {
+    return true;
+  }
+  if (!papelNorm) {
+    const cargoNorm = (cargo ?? '').toLowerCase();
+    return cargoNorm.includes('fiscal') || cargoNorm.includes('gestor');
+  }
+  return false;
+}
+
 function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
   switch (papel) {
     case 'FISCAL_TITULAR':
@@ -76,8 +94,6 @@ function formatarPapelContrato(papel?: string, cargoFallback?: string): string {
       return 'Fiscal Substituto do Contrato';
     case 'GESTOR_CONTRATO':
       return 'Gestor do Contrato';
-    case 'VISUALIZADOR':
-      return 'Visualizador';
     default:
       return cargoFallback || 'Fiscal do Contrato';
   }
@@ -259,6 +275,73 @@ export default function AtestoTab({
       })
   );
 
+  const signatariosVinculados = useMemo(() => {
+    const vinculos = lerArrayStorage<VinculoContratoStorage>('fiscalobra_contrato_usuarios_v1');
+    const perfis = lerArrayStorage<PerfilUsuarioStorage>('fiscalobra_perfis_usuario_v1');
+
+    return vinculos
+      .filter((v) => {
+        const vContratoId = v.contratoId ?? v.contrato_id;
+        const papel = v.papelContrato ?? v.papel_contrato;
+        const perfil = perfis.find((p) => p.id === (v.usuarioId ?? v.usuario_id));
+        return (
+          vContratoId === contrato.id &&
+          v.ativo !== false &&
+          ehPapelFiscalOuGestor(papel, perfil?.cargo)
+        );
+      })
+      .map((v) => {
+        const vUsuarioId = v.usuarioId ?? v.usuario_id;
+        const perfil = perfis.find((p) => p.id === vUsuarioId);
+        const papel = v.papelContrato ?? v.papel_contrato;
+        const cargoBase = formatarPapelContrato(papel, perfil?.cargo);
+        const portaria = v.portariaDesignacao ?? v.portaria ?? perfil?.portaria;
+        const cargoFinal = portaria ? `${cargoBase} · Portaria ${portaria}` : cargoBase;
+        const registroFinal = perfil?.registroProfissional || perfil?.matricula || undefined;
+        const nomeFinal = perfil?.nomeCompleto?.trim() || vUsuarioId || 'Responsável Vinculado';
+
+        return {
+          id: v.id,
+          nome: nomeFinal,
+          cargo: cargoFinal,
+          registro: registroFinal,
+          papel,
+        };
+      });
+  }, [contrato.id]);
+
+  const presetsAtesto = useMemo(
+    () =>
+      signatariosVinculados.map((s, idx) => {
+        const ehGestor =
+          (s.papel ?? '').toUpperCase() === 'GESTOR_CONTRATO' ||
+          (s.papel ?? '').toUpperCase().includes('GESTOR');
+        const ehSubstituto = (s.papel ?? '').toUpperCase() === 'FISCAL_SUBSTITUTO';
+        return {
+          label: ehGestor
+            ? 'Gestor'
+            : ehSubstituto
+            ? 'Fiscal Substituto'
+            : signatariosVinculados.length > 1
+            ? `Fiscal ${idx + 1}`
+            : 'Fiscal',
+          nome: s.nome,
+          cargo: s.cargo,
+          registro: s.registro,
+        };
+      }),
+    [signatariosVinculados]
+  );
+
+  const assinaturasAtesto = useMemo(() => {
+    const atuais = medicao.assinaturas ?? [];
+    if (signatariosVinculados.length === 0) return [];
+    return atuais.filter((at) => {
+      const nomeAt = at.nome.trim().toLowerCase();
+      return signatariosVinculados.some((s) => s.nome.trim().toLowerCase() === nomeAt);
+    });
+  }, [medicao.assinaturas, signatariosVinculados]);
+
   useEffect(() => {
     if (notasFiscais.length === 0 && notasDoResumo.length > 0) {
       setNotasFiscais(notasDoResumo);
@@ -345,32 +428,13 @@ export default function AtestoTab({
   };
 
   const handlePuxarAssinaturasVinculadas = async () => {
-    const vinculos = lerArrayStorage<VinculoContratoStorage>('fiscalobra_contrato_usuarios_v1');
-    const perfis = lerArrayStorage<PerfilUsuarioStorage>('fiscalobra_perfis_usuario_v1');
-
-    const vinculosDoContrato = vinculos.filter((v) => {
-      const vContratoId = v.contratoId ?? v.contrato_id;
-      return vContratoId === contrato.id && v.ativo !== false;
-    });
-
-    const candidatos: AssinaturaEletronica[] = vinculosDoContrato.map((v, idx) => {
-      const vUsuarioId = v.usuarioId ?? v.usuario_id;
-      const perfil = perfis.find((p) => p.id === vUsuarioId);
-      const papel = v.papelContrato ?? v.papel_contrato;
-      const cargoBase = formatarPapelContrato(papel, perfil?.cargo);
-      const portaria = v.portariaDesignacao ?? v.portaria ?? perfil?.portaria;
-      const cargoFinal = portaria ? `${cargoBase} · Portaria ${portaria}` : cargoBase;
-      const registroFinal = perfil?.registroProfissional || perfil?.matricula || undefined;
-      const nomeFinal = perfil?.nomeCompleto?.trim() || vUsuarioId || 'Responsável Vinculado';
-
-      return {
-        id: `sig-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-        nome: nomeFinal,
-        cargo: cargoFinal,
-        registro: registroFinal,
-        dataHora: new Date().toISOString(),
-      };
-    });
+    const candidatos: AssinaturaEletronica[] = signatariosVinculados.map((s, idx) => ({
+      id: `sig-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      nome: s.nome,
+      cargo: s.cargo,
+      registro: s.registro,
+      dataHora: new Date().toISOString(),
+    }));
 
     const atuais = medicao.assinaturas ?? [];
     const novas = candidatos.filter((cand) => {
@@ -384,9 +448,9 @@ export default function AtestoTab({
     if (novas.length === 0) {
       pushToast(
         'info',
-        vinculosDoContrato.length === 0
-          ? `Nenhum vínculo ativo encontrado para o contrato ${contrato.id}.`
-          : 'As assinaturas vinculadas deste contrato já constam na medição.'
+        signatariosVinculados.length === 0
+          ? `Nenhum vínculo ativo de fiscal ou gestor encontrado para o contrato ${contrato.id}.`
+          : 'As assinaturas dos fiscais e gestor vinculados já constam na medição.'
       );
       return;
     }
@@ -569,26 +633,8 @@ export default function AtestoTab({
       <AssinaturasPanel
         titulo="Signatários do ATESTO — Gestão e Fiscalização"
         documentoRef={`ATESTO-${medicao.id}-${contrato.numero}`}
-        assinaturas={medicao.assinaturas ?? []}
-        presets={[
-          {
-            label: 'Fiscal',
-            nome: contrato.fiscal,
-            cargo: 'Fiscal do Contrato',
-            registro: db.configuracoes.creaFiscal,
-          },
-          {
-            label: 'Gestor',
-            nome: contrato.gestor,
-            cargo: 'Gestor do Contrato',
-          },
-          {
-            label: 'Contratada',
-            nome: contrato.contratada,
-            cargo: 'Representante da Contratada',
-            registro: contrato.cnpj,
-          },
-        ]}
+        assinaturas={assinaturasAtesto}
+        presets={presetsAtesto}
         onAdd={(sig) => addAssinaturaEntidade('MEDICAO', medicao.id, sig)}
         onRemove={(sigId) => removeAssinaturaEntidade('MEDICAO', medicao.id, sigId)}
         onPullLinked={handlePuxarAssinaturasVinculadas}
