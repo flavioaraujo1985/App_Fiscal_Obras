@@ -1,13 +1,20 @@
-import { Download, FileDown } from 'lucide-react';
-import { useState } from 'react';
+import { Download, FileDown, Mail } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import AssinaturasPanel from '../../components/AssinaturasPanel';
 import StatCard from '../../components/StatCard';
 import {
   type FotoPdfItem,
+  gerarPdfRelatorioCompiladoMedicao,
   gerarPdfRelatorioExecutivo,
   gerarPdfRelatorioFotografico,
 } from '../../services/pdfGenerator';
+import {
+  type UsuarioContratoEmail,
+  enviarRelatorioCompiladoPorEmail,
+  obterEmailsFiscaisEGestor,
+} from '../../services/relatorioEmailService';
 import { useFiscalStore } from '../../store/useFiscalStore';
+import type { AvaliacaoDesempenho } from '../../types';
 import {
   calcularSaldoContrato,
   calcularScoreContratada,
@@ -19,6 +26,7 @@ export default function RelatoriosPage() {
   const { db, selectedContratoId, addAssinaturaEntidade, removeAssinaturaEntidade, pushToast } =
     useFiscalStore();
   const [gerando, setGerando] = useState<string | null>(null);
+  const [medicaoSelecionadaId, setMedicaoSelecionadaId] = useState<string>('');
 
   const contratos = db.contratos.filter(
     (c) => selectedContratoId === 'ALL' || c.id === selectedContratoId
@@ -26,6 +34,35 @@ export default function RelatoriosPage() {
   const ncs = db.naoConformidades.filter(
     (nc) => selectedContratoId === 'ALL' || nc.contratoId === selectedContratoId
   );
+
+  const medicoesDisponiveis = useMemo(() => {
+    const ctrIds = new Set(contratos.map((c) => c.id));
+    return db.medicoes.filter((m) => ctrIds.has(m.contratoId));
+  }, [db.medicoes, contratos]);
+
+  useEffect(() => {
+    if (medicoesDisponiveis.length === 0) {
+      setMedicaoSelecionadaId('');
+      return;
+    }
+    const existe = medicoesDisponiveis.some((m) => m.id === medicaoSelecionadaId);
+    if (!existe) {
+      setMedicaoSelecionadaId(medicoesDisponiveis[0].id);
+    }
+  }, [medicoesDisponiveis, medicaoSelecionadaId]);
+
+  const medicaoAtiva = useMemo(
+    () =>
+      medicoesDisponiveis.find((m) => m.id === medicaoSelecionadaId) ??
+      medicoesDisponiveis[0] ??
+      null,
+    [medicoesDisponiveis, medicaoSelecionadaId]
+  );
+
+  const contratoDaMedicao = useMemo(() => {
+    if (!medicaoAtiva) return null;
+    return db.contratos.find((c) => c.id === medicaoAtiva.contratoId) ?? null;
+  }, [db.contratos, medicaoAtiva]);
 
   const abertas = ncs.filter((n) => n.status === 'ABERTA').length;
   const emTratamento = ncs.filter((n) => n.status === 'EM_TRATAMENTO').length;
@@ -96,6 +133,75 @@ export default function RelatoriosPage() {
         fileName: `relatorio-fotografico-geral-${new Date().toISOString().slice(0, 10)}.pdf`,
       });
       pushToast('success', 'Relatório Fotográfico em PDF gerado e salvo no dispositivo.');
+    } finally {
+      setGerando(null);
+    }
+  };
+
+  const gerarEEnviarCompiladoMedicao = async () => {
+    if (!contratoDaMedicao || !medicaoAtiva) {
+      pushToast('error', 'Selecione uma medição válida para gerar o relatório compilado.');
+      return;
+    }
+
+    setGerando('COMPILADO_MEDICAO');
+    try {
+      const dbExtra = db as typeof db & {
+        usuariosContrato?: UsuarioContratoEmail[];
+        avaliacoesDesempenho?: AvaliacaoDesempenho[];
+      };
+
+      const destinatarios = obterEmailsFiscaisEGestor({
+        contrato: contratoDaMedicao,
+        config: db.configuracoes,
+        usuariosContrato: dbExtra.usuariosContrato ?? [],
+      });
+
+      const gerado = await gerarPdfRelatorioCompiladoMedicao({
+        db,
+        contrato: contratoDaMedicao,
+        medicao: medicaoAtiva,
+        aditivos: db.aditivos,
+        avaliacoes: dbExtra.avaliacoesDesempenho ?? [],
+        ncs: db.naoConformidades,
+        destinatariosEmails: destinatarios,
+      });
+
+      const numStr = medicaoAtiva.numero.toString().padStart(2, '0');
+      const envio = await enviarRelatorioCompiladoPorEmail({
+        destinatarios,
+        assunto: `Relatório Compilado - Medição Nº ${numStr} (${medicaoAtiva.competencia}) | Contrato ${contratoDaMedicao.numero}`,
+        mensagem: [
+          `Prezados(as),`,
+          ``,
+          `Segue o relatório compilado referente à Medição Nº ${numStr} (competência ${medicaoAtiva.competencia}) do Contrato ${contratoDaMedicao.numero} — ${contratoDaMedicao.contratada}.`,
+          `O documento consolida dados da medição, itens, memória de cálculo, parecer técnico, histórico, auditoria, observações do contrato e registros fotográficos.`,
+        ].join('\n'),
+        fileName: gerado.fileName,
+        pdfBase64: gerado.base64,
+      });
+
+      if (envio.enviadoViaApi) {
+        pushToast(
+          'success',
+          `Relatório compilado gerado e enviado para: ${destinatarios.join(', ')}`
+        );
+      } else if (destinatarios.length > 0) {
+        pushToast(
+          'success',
+          `PDF compilado salvo. Cliente de e-mail aberto para: ${destinatarios.join(', ')}`
+        );
+      } else {
+        pushToast(
+          'info',
+          'PDF compilado salvo, mas não há e-mails cadastrados de fiscais ou gestor.'
+        );
+      }
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error ? err.message : 'Erro ao gerar ou enviar o relatório compilado.'
+      );
     } finally {
       setGerando(null);
     }
@@ -205,6 +311,59 @@ export default function RelatoriosPage() {
             <FileDown className="w-4 h-4" />
             <span>{gerando === 'FOTOGRAFICO' ? 'Gerando...' : 'PDF Fotográfico'}</span>
           </button>
+        </div>
+      </div>
+
+      {/* Relatório Compilado da Medição com Envio por E-mail */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3 no-print">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Relatório Compilado da Medição (PDF + Envio aos Fiscais e Gestor)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Consolida medição, memória de cálculo, parecer, avaliações, histórico, auditoria,
+              observações do contrato e fotos, enviando para os e-mails cadastrados de fiscais e
+              gestor.
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <select
+              value={medicaoAtiva?.id ?? ''}
+              onChange={(e) => setMedicaoSelecionadaId(e.target.value)}
+              disabled={medicoesDisponiveis.length === 0 || gerando !== null}
+              aria-label="Selecionar medição para relatório compilado"
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#004A8F]"
+            >
+              {medicoesDisponiveis.length === 0 ? (
+                <option value="">Nenhuma medição disponível</option>
+              ) : (
+                medicoesDisponiveis.map((m) => {
+                  const ctr = db.contratos.find((c) => c.id === m.contratoId);
+                  return (
+                    <option key={m.id} value={m.id}>
+                      {ctr ? `Ctr ${ctr.numero} · ` : ''}Medição Nº {m.numero} ({m.competencia})
+                    </option>
+                  );
+                })
+              )}
+            </select>
+
+            <button
+              type="button"
+              disabled={gerando !== null || !medicaoAtiva || !contratoDaMedicao}
+              onClick={() => void gerarEEnviarCompiladoMedicao()}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50"
+            >
+              <Mail className="w-4 h-4" />
+              <span>
+                {gerando === 'COMPILADO_MEDICAO'
+                  ? 'Gerando e enviando...'
+                  : 'Gerar e Enviar Compilado'}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
