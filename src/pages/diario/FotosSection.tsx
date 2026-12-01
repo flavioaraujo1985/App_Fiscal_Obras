@@ -35,6 +35,9 @@ export default function FotosSection({
   const [eDesc, setEDesc] = useState('');
   const [fotoToDelete, setFotoToDelete] = useState<FotoDiario | null>(null);
 
+  // Mantém estritamente as fotos vinculadas a este RDO (isoladas de outras abas/ocorrências)
+  const fotosDoRdo = diario.fotos.filter((f) => f.diarioId === diario.id || !f.diarioId);
+
   const handleAdd = async (payload: {
     url: string;
     categoria: CategoriaFoto;
@@ -43,28 +46,27 @@ export default function FotosSection({
     longitude: number;
     dataHora: string;
   }) => {
+    const novaFoto: FotoDiario = {
+      id: `fd-${Date.now()}`,
+      diarioId: diario.id,
+      contratoId: contrato.id,
+      url: payload.url,
+      descricao: payload.observacao,
+      categoria: payload.categoria,
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      dataHora: payload.dataHora,
+    };
+
     await updateDiario(diario.id, {
-      fotos: [
-        ...diario.fotos,
-        {
-          id: `fd-${Date.now()}`,
-          diarioId: diario.id,
-          contratoId: contrato.id,
-          url: payload.url,
-          descricao: payload.observacao,
-          categoria: payload.categoria,
-          latitude: payload.latitude,
-          longitude: payload.longitude,
-          dataHora: payload.dataHora,
-        },
-      ],
+      fotos: [...fotosDoRdo, novaFoto],
     });
-    pushToast('success', 'Foto salva no dispositivo e adicionada ao RDO.');
+    pushToast('success', 'Foto salva no dispositivo e vinculada exclusivamente a este RDO.');
   };
 
   const handleSaveEdit = async (fotoId: string) => {
     await updateDiario(diario.id, {
-      fotos: diario.fotos.map((f) =>
+      fotos: fotosDoRdo.map((f) =>
         f.id === fotoId ? { ...f, categoria: eCategoria, descricao: eDesc.trim() } : f
       ),
     });
@@ -81,7 +83,7 @@ export default function FotosSection({
       }
     }
     await updateDiario(diario.id, {
-      fotos: diario.fotos.filter((f) => f.id !== foto.id),
+      fotos: fotosDoRdo.filter((f) => f.id !== foto.id),
     });
     pushToast('info', 'Fotografia removida do RDO.');
   };
@@ -103,10 +105,13 @@ export default function FotosSection({
         resumoInfo: [
           ['Contrato / Município', `${contrato.numero} · ${contrato.municipio}`],
           ['Objeto', contrato.objeto],
-          ['Data / Clima', `${formatDateBR(diario.data)} · ${diario.clima.temperatura}°C · ${diario.clima.observacao}`],
+          [
+            'Data / Clima',
+            `${formatDateBR(diario.data)} · ${diario.clima.temperatura}°C · ${diario.clima.observacao}`,
+          ],
           ['Fiscal Responsável', `${contrato.fiscal} (${db.configuracoes.creaFiscal})`],
         ],
-        fotos: diario.fotos.map((f) => ({
+        fotos: fotosDoRdo.map((f) => ({
           id: f.id,
           url: f.url,
           categoria: f.categoria,
@@ -126,7 +131,7 @@ export default function FotosSection({
     }
   };
 
-  const markers = diario.fotos.map((f) => ({
+  const markers = fotosDoRdo.map((f) => ({
     id: f.id,
     latitude: f.latitude,
     longitude: f.longitude,
@@ -140,15 +145,15 @@ export default function FotosSection({
       <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">
-            Relatório Fotográfico do Dia ({diario.fotos.length} foto(s))
+            Fotos &amp; Mapa ({fotosDoRdo.length} foto(s))
           </h3>
           <p className="text-xs text-slate-500">
-            Exporte todas as fotos do RDO em PDF com detalhes técnicos, GPS e campos para assinatura física.
+            Registros fotográficos exclusivos deste Diário de Obras, com GPS e exportação em PDF.
           </p>
         </div>
         <button
           type="button"
-          disabled={gerandoPdf || diario.fotos.length === 0}
+          disabled={gerandoPdf || fotosDoRdo.length === 0}
           onClick={() => void handleExportPdf()}
           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50 whitespace-nowrap shrink-0"
         >
@@ -172,9 +177,9 @@ export default function FotosSection({
         </div>
       )}
 
-      {diario.fotos.length > 0 && (
+      {fotosDoRdo.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {diario.fotos.map((f) => {
+          {fotosDoRdo.map((f) => {
             const isEditing = editingId === f.id;
             return (
               <div key={f.id} className="bg-white border border-slate-200 rounded-lg overflow-hidden">
