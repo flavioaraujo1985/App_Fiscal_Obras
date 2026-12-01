@@ -6,20 +6,109 @@ import StatusTag from '../../components/StatusTag';
 import { gerarPdfTermoRecebimento } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { Contrato, TermoRecebimento } from '../../types';
-import { formatDateBR, podePagar } from '../../utils/engineering';
+import { formatCurrencyBR, formatDateBR, podePagar } from '../../utils/engineering';
+
+function formatarCampoContrato(valor: unknown): string {
+  if (valor === null || valor === undefined) return '';
+  if (typeof valor === 'string' || typeof valor === 'number' || typeof valor === 'boolean') {
+    const str = String(valor).trim();
+    return str;
+  }
+  if (Array.isArray(valor)) {
+    return valor
+      .map((item) => formatarCampoContrato(item))
+      .filter(Boolean)
+      .join(', ');
+  }
+  return '';
+}
 
 function montarTextoPadraoRecebimento(contrato?: Contrato): string {
-  const objetoTexto = contrato?.objeto ? contrato.objeto.toUpperCase() : '[OBJETO DO CONTRATO]';
-  const numeroContrato = contrato?.numero ?? '[NÚMERO DO CONTRATO]';
-  const contratadaTexto = contrato?.contratada
-    ? contrato.contratada.toUpperCase()
-    : '[EMPRESA CONTRATADA]';
-  const processoTexto = contrato?.processo
-    ? ` (Processo de referência: ${contrato.processo})`
-    : '';
+  const c = (contrato ?? {}) as Record<string, unknown>;
+
+  const objetoTexto = formatarCampoContrato(c.objeto ?? c.descricao ?? c.escopo);
+  const numeroContrato = formatarCampoContrato(c.numero ?? c.numeroContrato ?? c.codigo ?? c.id);
+  const contratadaTexto = formatarCampoContrato(
+    c.contratada ?? c.empresa ?? c.fornecedor ?? c.razaoSocial
+  );
+
+  const camposExibidos = new Set<string>([
+    'id',
+    'numero',
+    'numeroContrato',
+    'codigo',
+    'objeto',
+    'descricao',
+    'escopo',
+    'contratada',
+    'empresa',
+    'fornecedor',
+    'razaoSocial',
+  ]);
+
+  const rotulosAmigaveis: Record<string, string> = {
+    cnpj: 'CNPJ',
+    processo: 'Processo',
+    processoSei: 'Processo SEI',
+    ordemLicitacao: 'Ordem de Licitação',
+    processoLicitatorio: 'Processo Licitatório',
+    modalidade: 'Modalidade',
+    valor: 'Valor do Contrato',
+    valorGlobal: 'Valor Global',
+    dataAssinatura: 'Data de Assinatura',
+    dataInicio: 'Data de Início',
+    dataFim: 'Data de Término',
+    prazo: 'Prazo',
+    vigencia: 'Vigência',
+    unidade: 'Unidade',
+    lotacao: 'Lotação',
+    fiscal: 'Fiscal do Contrato',
+    gestor: 'Gestor do Contrato',
+    observacoes: 'Observações do Contrato',
+  };
+
+  const detalhesExtras: string[] = [];
+  for (const [chave, val] of Object.entries(c)) {
+    if (camposExibidos.has(chave)) continue;
+    const texto = formatarCampoContrato(val);
+    if (!texto) continue;
+
+    let valorFormatado = texto;
+    if (
+      (chave.toLowerCase().includes('valor') || chave.toLowerCase().includes('preco')) &&
+      typeof val === 'number'
+    ) {
+      valorFormatado = formatCurrencyBR(val);
+    } else if (
+      (chave.toLowerCase().includes('data') || chave.toLowerCase().includes('vigencia')) &&
+      /^\d{4}-\d{2}-\d{2}/.test(texto)
+    ) {
+      valorFormatado = formatDateBR(texto.slice(0, 10));
+    }
+
+    const rotulo =
+      rotulosAmigaveis[chave] ??
+      chave
+        .replace(/([A-Z])/g, ' $1')
+        .replace(/^./, (s) => s.toUpperCase())
+        .trim();
+
+    detalhesExtras.push(`${rotulo}: ${valorFormatado}`);
+  }
+
+  const blocoDadosContrato =
+    detalhesExtras.length > 0
+      ? `\n\nInformações cadastradas do contrato:\n${detalhesExtras.map((d) => `- ${d}`).join('\n')}`
+      : '';
 
   return [
-    `Considerando as disposições contidas no Regulamento Interno de Licitações, Contratos e Convênios (RILCC), em seu Art. 194, segundo o qual, executado o contrato, o seu objeto deverá ser recebido nas condições estabelecidas no manual de fiscalização de obras e serviços de engenharia, a COMPANHIA DE ÁGUAS E ESGOTOS DO RIO GRANDE DO NORTE, após vistoriar a EXECUÇÃO DOS SERVIÇOS DE ENGENHARIA REFERENTES À ${objetoTexto}, conforme condições, quantidades e exigências estabelecidas no Termo de Referência, objeto do contrato ${numeroContrato}${processoTexto}, a cargo da empresa ${contratadaTexto}, constatou que os elementos/serviços vistoriados foram executados em consonância com as exigências contratuais, estando em condições de recebimento provisório a partir desta data.`,
+    `Considerando as disposições contidas no Regulamento Interno de Licitações, Contratos e Convênios (RILCC), em seu Art. 194, segundo o qual, executado o contrato, o seu objeto deverá ser recebido nas condições estabelecidas no manual de fiscalização de obras e serviços de engenharia, a COMPANHIA DE ÁGUAS E ESGOTOS DO RIO GRANDE DO NORTE, após vistoriar a EXECUÇÃO DOS SERVIÇOS DE ENGENHARIA REFERENTES À ${
+      objetoTexto ? objetoTexto.toUpperCase() : '[OBJETO DO CONTRATO]'
+    }, conforme condições, quantidades e exigências estabelecidas no Termo de Referência, objeto do contrato ${
+      numeroContrato || '[NÚMERO DO CONTRATO]'
+    }, a cargo da empresa ${
+      contratadaTexto ? contratadaTexto.toUpperCase() : '[EMPRESA CONTRATADA]'
+    }, constatou que os elementos/serviços vistoriados foram executados em consonância com as exigências contratuais, estando em condições de recebimento provisório a partir desta data.${blocoDadosContrato}`,
     '',
     'Saliente-se as disposições contidas no RILCC, em seu Art. 194, §1º, segundo o qual estabelece que o recebimento provisório ou definitivo não exclui a responsabilidade civil da empresa contratada, principalmente quanto à solidez e segurança da obra ou do serviço, nem ético-profissional pela perfeita execução nos limites estabelecidos pelo Código Civil Brasileiro e pelo contrato, sendo obrigada a reparar, corrigir, remover, reconstruir ou substituir, às suas expensas, no total ou em parte, o objeto do contrato em que se verificarem vícios, defeitos ou incorreções resultantes da execução ou de materiais empregados.',
   ].join('\n');
@@ -44,7 +133,6 @@ export default function RecebimentoPage() {
 
   const [contratoId, setContratoId] = useState(contratoInicialId);
   const [tipo, setTipo] = useState<'PROVISORIO'>('PROVISORIO');
-  const [representante, setRepresentante] = useState('Eng. Responsável Técnico da Contratada');
   const [observacoes, setObservacoes] = useState(() =>
     montarTextoPadraoRecebimento(contratoInicial)
   );
@@ -55,7 +143,6 @@ export default function RecebimentoPage() {
   const [editDataEmissao, setEditDataEmissao] = useState('');
   const [editFiscal, setEditFiscal] = useState('');
   const [editGestor, setEditGestor] = useState('');
-  const [editRepresentante, setEditRepresentante] = useState('');
   const [editObservacoes, setEditObservacoes] = useState('');
   const [editStatus, setEditStatus] = useState<TermoRecebimento['status']>('EMITIDO');
   const [confirmDelete, setConfirmDelete] = useState<TermoRecebimento | null>(null);
@@ -92,7 +179,7 @@ export default function RecebimentoPage() {
       dataEmissao: new Date().toISOString().slice(0, 10),
       fiscalResponsavel: contrato.fiscal,
       gestorResponsavel: contrato.gestor,
-      representanteContratada: representante.trim(),
+      representanteContratada: '',
       observacoes: observacoes.trim(),
       status: 'EMITIDO',
     });
@@ -105,7 +192,6 @@ export default function RecebimentoPage() {
     setEditDataEmissao(rec.dataEmissao);
     setEditFiscal(rec.fiscalResponsavel);
     setEditGestor(rec.gestorResponsavel);
-    setEditRepresentante(rec.representanteContratada);
     setEditObservacoes(rec.observacoes);
     setEditStatus(rec.status);
   };
@@ -119,7 +205,6 @@ export default function RecebimentoPage() {
       dataEmissao: editDataEmissao,
       fiscalResponsavel: editFiscal.trim(),
       gestorResponsavel: editGestor.trim(),
-      representanteContratada: editRepresentante.trim(),
       observacoes: editObservacoes.trim(),
       status: editStatus,
     });
@@ -151,7 +236,7 @@ export default function RecebimentoPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs text-slate-500 mb-1">Contrato</label>
             <select
@@ -176,15 +261,6 @@ export default function RecebimentoPage() {
               <option value="PROVISORIO">Termo de Recebimento Provisório</option>
             </select>
           </div>
-          <div>
-            <label className="block text-xs text-slate-500 mb-1">Representante da Contratada</label>
-            <input
-              required
-              value={representante}
-              onChange={(e) => setRepresentante(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-            />
-          </div>
         </div>
 
         <div>
@@ -202,7 +278,7 @@ export default function RecebimentoPage() {
             </button>
           </div>
           <textarea
-            rows={8}
+            rows={10}
             value={observacoes}
             onChange={(e) => setObservacoes(e.target.value)}
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
@@ -311,11 +387,6 @@ export default function RecebimentoPage() {
                     nome: rec.gestorResponsavel,
                     cargo: 'Gestor do Contrato',
                   },
-                  {
-                    label: 'Contratada',
-                    nome: rec.representanteContratada,
-                    cargo: 'Representante da Contratada',
-                  },
                 ]}
                 onAdd={(sig) => addAssinaturaEntidade('RECEBIMENTO', rec.id, sig)}
                 onRemove={(sigId) => removeAssinaturaEntidade('RECEBIMENTO', rec.id, sigId)}
@@ -418,23 +489,11 @@ export default function RecebimentoPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">
-                Representante da Contratada *
-              </label>
-              <input
-                required
-                value={editRepresentante}
-                onChange={(e) => setEditRepresentante(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
                 Parecer & Observações *
               </label>
               <textarea
                 required
-                rows={5}
+                rows={6}
                 value={editObservacoes}
                 onChange={(e) => setEditObservacoes(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
