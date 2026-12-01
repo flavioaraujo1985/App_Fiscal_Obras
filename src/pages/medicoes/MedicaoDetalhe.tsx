@@ -12,10 +12,9 @@ import AtestoTab from './AtestoTab';
 import ItensMedicao from './ItensMedicao';
 import MemoriaCalculo from './MemoriaCalculo';
 import ParecerFiscal from './ParecerFiscal';
-import RelatorioFotografico from './RelatorioFotografico';
 import ResumoMedicao from './ResumoMedicao';
 
-type MedicaoTab = 'RESUMO' | 'ITENS' | 'MEMORIA' | 'FOTOS' | 'PARECER' | 'ATESTO';
+type MedicaoTab = 'RESUMO' | 'ITENS' | 'MEMORIA' | 'PARECER' | 'ATESTO';
 
 export default function MedicaoDetalhe() {
   const { id } = useParams<{ id: string }>();
@@ -158,7 +157,6 @@ export default function MedicaoDetalhe() {
             { key: 'RESUMO' as const, label: 'Resumo, NF & Assinaturas' },
             { key: 'ITENS' as const, label: `Itens Medidos (${medicao.itensMedidos.length})` },
             { key: 'MEMORIA' as const, label: `Memória de Cálculo (${medicao.memoriasCalculo.length})` },
-            { key: 'FOTOS' as const, label: `Relatório Fotográfico (${medicao.fotos.length})` },
             { key: 'PARECER' as const, label: 'Parecer Fiscal' },
             { key: 'ATESTO' as const, label: 'ATESTO' },
           ].map((t) => (
@@ -187,7 +185,6 @@ export default function MedicaoDetalhe() {
       )}
       {tab === 'ITENS' && <ItensMedicao medicao={medicao} contrato={contrato} />}
       {tab === 'MEMORIA' && <MemoriaCalculo medicao={medicao} />}
-      {tab === 'FOTOS' && <RelatorioFotografico medicao={medicao} contrato={contrato} />}
       {tab === 'PARECER' && <ParecerFiscal medicao={medicao} />}
       {tab === 'ATESTO' && <AtestoTab medicao={medicao} contrato={contrato} />}
 
@@ -195,7 +192,7 @@ export default function MedicaoDetalhe() {
         open={confirmExcluirOpen}
         destructive
         title="Excluir Boletim de Medição"
-        description={`Tem certeza que deseja excluir o Boletim de Medição nº ${medicao.numero.toString().padStart(2, '0')} (${medicao.competencia})? Itens medidos, memórias de cálculo, fotos, avaliação de desempenho e eventual processo GEFISPAG vinculado serão removidos.`}
+        description={`Tem certeza que deseja excluir o Boletim de Medição nº ${medicao.numero.toString().padStart(2, '0')} (${medicao.competencia})? Itens medidos, memórias de cálculo, avaliação de desempenho e eventual processo GEFISPAG vinculado serão removidos.`}
         confirmLabel="Excluir Medição"
         onCancel={() => setConfirmExcluirOpen(false)}
         onConfirm={async () => {
