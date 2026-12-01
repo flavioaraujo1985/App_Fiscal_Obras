@@ -1,24 +1,33 @@
 import { Camera, Crosshair, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { deviceStorage } from '../services/deviceStorage';
-import type { CategoriaFoto } from '../types';
+import { formatDateBR } from '../utils/engineering';
 
-const CATEGORIAS: CategoriaFoto[] = [
-  'FUNDAÇÃO',
+const CATEGORIAS = [
+  'INSTALAÇÕES INICIAIS',
+  'LIMPEZA DE VEGETAÇÃO',
+  'BOTA-FORA',
+  'PAVIMENTAÇÃO',
   'ESTRUTURA',
   'ALVENARIA',
-  'INSTALAÇÕES',
-  'PAVIMENTAÇÃO',
+  'CERCA',
+  'INSTALAÇÃO ELÉTRICA',
+  'INSTALAÇÃO HIDROSSANITÁRIA',
+  'ESQUADRIA',
+  'REVESTIMENTO/IMPERMEABILIZAÇÃO',
+  'PISO/CONTRAPISO',
+  'PINTURA',
   'COBERTURA',
   'ACABAMENTO',
-];
+  'SERVIÇOS DIVERSOS',
+] as const;
 
 interface UploadPhotoProps {
   defaultLat?: number;
   defaultLng?: number;
   onAddPhoto: (payload: {
     url: string;
-    categoria: CategoriaFoto;
+    categoria: string;
     observacao: string;
     latitude: number;
     longitude: number;
@@ -31,7 +40,7 @@ export default function UploadPhoto({
   defaultLng = -35.8811,
   onAddPhoto,
 }: UploadPhotoProps) {
-  const [categoria, setCategoria] = useState<CategoriaFoto>('ESTRUTURA');
+  const [categoria, setCategoria] = useState<string>('ESTRUTURA');
   const [observacao, setObservacao] = useState('');
   const [latitude, setLatitude] = useState<number>(defaultLat);
   const [longitude, setLongitude] = useState<number>(defaultLng);
@@ -83,13 +92,16 @@ export default function UploadPhoto({
     setSaving(true);
     try {
       const stored = await deviceStorage.saveFileToDevice(selectedFile);
+      const dataHora = new Date().toISOString();
       onAddPhoto({
         url: stored.url,
         categoria,
-        observacao: observacao.trim() || `Registro fotográfico de ${categoria.toLowerCase()}`,
+        observacao:
+          observacao.trim() ||
+          `Registro fotográfico de ${categoria.toLowerCase()} em ${formatDateBR(dataHora)}`,
         latitude,
         longitude,
-        dataHora: new Date().toISOString(),
+        dataHora,
       });
       setSelectedFile(null);
       setPreviewUrl('');
@@ -130,7 +142,7 @@ export default function UploadPhoto({
           </label>
           <select
             value={categoria}
-            onChange={(e) => setCategoria(e.target.value as CategoriaFoto)}
+            onChange={(e) => setCategoria(e.target.value)}
             className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#004A8F]"
           >
             {CATEGORIAS.map((cat) => (
