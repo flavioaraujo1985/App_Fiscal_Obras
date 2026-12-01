@@ -33,7 +33,7 @@ const NAV_GROUPS = [
       { label: 'Medições', path: '/medicoes', icon: HardHat },
       { label: 'Diário de Obras', path: '/diario', icon: NotebookPen },
       { label: 'Avaliação de Desempenho', path: '/avaliacoes', icon: ClipboardCheck },
-      { label: 'Fotos & Mapa', path: '/fotos', icon: Camera },
+      { label: 'Relatório Fotográfico', path: '/fotos', icon: Camera },
       { label: 'Inconformidades', path: '/inconformidades', icon: AlertTriangle },
     ],
   },
