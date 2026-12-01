@@ -6,19 +6,15 @@ import StatusTag from '../../components/StatusTag';
 import { gerarPdfTermoRecebimento } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { Contrato, TermoRecebimento } from '../../types';
-import { formatCurrencyBR, formatDateBR, podePagar } from '../../utils/engineering';
+import { formatDateBR, podePagar } from '../../utils/engineering';
 
-function formatarCampoContrato(valor: unknown): string {
-  if (valor === null || valor === undefined) return '';
-  if (typeof valor === 'string' || typeof valor === 'number' || typeof valor === 'boolean') {
-    const str = String(valor).trim();
-    return str;
-  }
-  if (Array.isArray(valor)) {
-    return valor
-      .map((item) => formatarCampoContrato(item))
-      .filter(Boolean)
-      .join(', ');
+function lerCampo(obj: Record<string, unknown>, chaves: string[]): string {
+  for (const chave of chaves) {
+    const val = obj[chave];
+    if (val !== null && val !== undefined) {
+      const str = String(val).trim();
+      if (str) return str;
+    }
   }
   return '';
 }
@@ -26,91 +22,32 @@ function formatarCampoContrato(valor: unknown): string {
 function montarTextoPadraoRecebimento(contrato?: Contrato): string {
   const c = (contrato ?? {}) as Record<string, unknown>;
 
-  const objetoTexto = formatarCampoContrato(c.objeto ?? c.descricao ?? c.escopo);
-  const numeroContrato = formatarCampoContrato(c.numero ?? c.numeroContrato ?? c.codigo ?? c.id);
-  const contratadaTexto = formatarCampoContrato(
-    c.contratada ?? c.empresa ?? c.fornecedor ?? c.razaoSocial
-  );
-
-  const camposExibidos = new Set<string>([
-    'id',
-    'numero',
-    'numeroContrato',
-    'codigo',
-    'objeto',
-    'descricao',
-    'escopo',
-    'contratada',
-    'empresa',
-    'fornecedor',
-    'razaoSocial',
-  ]);
-
-  const rotulosAmigaveis: Record<string, string> = {
-    cnpj: 'CNPJ',
-    processo: 'Processo',
-    processoSei: 'Processo SEI',
-    ordemLicitacao: 'Ordem de Licitação',
-    processoLicitatorio: 'Processo Licitatório',
-    modalidade: 'Modalidade',
-    valor: 'Valor do Contrato',
-    valorGlobal: 'Valor Global',
-    dataAssinatura: 'Data de Assinatura',
-    dataInicio: 'Data de Início',
-    dataFim: 'Data de Término',
-    prazo: 'Prazo',
-    vigencia: 'Vigência',
-    unidade: 'Unidade',
-    lotacao: 'Lotação',
-    fiscal: 'Fiscal do Contrato',
-    gestor: 'Gestor do Contrato',
-    observacoes: 'Observações do Contrato',
-  };
-
-  const detalhesExtras: string[] = [];
-  for (const [chave, val] of Object.entries(c)) {
-    if (camposExibidos.has(chave)) continue;
-    const texto = formatarCampoContrato(val);
-    if (!texto) continue;
-
-    let valorFormatado = texto;
-    if (
-      (chave.toLowerCase().includes('valor') || chave.toLowerCase().includes('preco')) &&
-      typeof val === 'number'
-    ) {
-      valorFormatado = formatCurrencyBR(val);
-    } else if (
-      (chave.toLowerCase().includes('data') || chave.toLowerCase().includes('vigencia')) &&
-      /^\d{4}-\d{2}-\d{2}/.test(texto)
-    ) {
-      valorFormatado = formatDateBR(texto.slice(0, 10));
-    }
-
-    const rotulo =
-      rotulosAmigaveis[chave] ??
-      chave
-        .replace(/([A-Z])/g, ' $1')
-        .replace(/^./, (s) => s.toUpperCase())
-        .trim();
-
-    detalhesExtras.push(`${rotulo}: ${valorFormatado}`);
-  }
-
-  const blocoDadosContrato =
-    detalhesExtras.length > 0
-      ? `\n\nInformações cadastradas do contrato:\n${detalhesExtras.map((d) => `- ${d}`).join('\n')}`
-      : '';
+  const objetoContrato = lerCampo(c, ['objeto', 'descricao', 'escopo']) || '[OBJETO CADASTRADO DO CONTRATO]';
+  const ordemLicitacao =
+    lerCampo(c, ['ordemLicitacao', 'ordem_licitacao', 'ol', 'numeroOl']) ||
+    '[ORDEM DE LICITAÇÃO]';
+  const processoLicitatorio =
+    lerCampo(c, [
+      'processoLicitatorio',
+      'processo_licitatorio',
+      'processo',
+      'numeroProcesso',
+      'processoSei',
+    ]) || '[PROCESSO LICITATÓRIO]';
+  const numeroContrato =
+    lerCampo(c, ['numero', 'numeroContrato', 'numero_contrato', 'codigo']) ||
+    '[NÚMERO DO CONTRATO]';
+  const empresaContratada = (
+    lerCampo(c, ['contratada', 'empresa', 'fornecedor', 'razaoSocial', 'razao_social']) ||
+    '[NOME DA EMPRESA CONTRATADA]'
+  ).toUpperCase();
 
   return [
-    `Considerando as disposições contidas no Regulamento Interno de Licitações, Contratos e Convênios (RILCC), em seu Art. 194, segundo o qual, executado o contrato, o seu objeto deverá ser recebido nas condições estabelecidas no manual de fiscalização de obras e serviços de engenharia, a COMPANHIA DE ÁGUAS E ESGOTOS DO RIO GRANDE DO NORTE, após vistoriar a EXECUÇÃO DOS SERVIÇOS DE ENGENHARIA REFERENTES À ${
-      objetoTexto ? objetoTexto.toUpperCase() : '[OBJETO DO CONTRATO]'
-    }, conforme condições, quantidades e exigências estabelecidas no Termo de Referência, objeto do contrato ${
-      numeroContrato || '[NÚMERO DO CONTRATO]'
-    }, a cargo da empresa ${
-      contratadaTexto ? contratadaTexto.toUpperCase() : '[EMPRESA CONTRATADA]'
-    }, constatou que os elementos/serviços vistoriados foram executados em consonância com as exigências contratuais, estando em condições de recebimento provisório a partir desta data.${blocoDadosContrato}`,
+    `Considerando as disposições contidas no Regulamento Interno de Licitações, Contratos e Convênios (RILCC), em seu Art. 194, segundo o qual, executado o contrato, o seu objeto deverá ser recebido nas condições estabelecidas no manual de fiscalização de obras e serviços de engenharia, a COMPANHIA DE ÁGUAS E ESGOTOS DO RIO GRANDE DO NORTE, através da Unidade de Operação e Manutenção de Esgotos, setor ligado diretamente à Gerência da Regional Seridó e Diretoria de Operação e Manutenção, e responsável pela fiscalização de obras desta Companhia, após vistoriar a EXECUÇÃO DOS SERVIÇOS DE ENGENHARIA REFERENTES À ${objetoContrato.toUpperCase()}, conforme condições, quantidades e exigências estabelecidas no Termo de Referência, Ordem de Licitação nº ${ordemLicitacao} e Processo Licitatório nº ${processoLicitatorio}, objeto do contrato ${numeroContrato} a cargo da empresa ${empresaContratada}, constatou que [PREENCHER OS ELEMENTOS/SERVIÇOS VISTORIADOS PELO FISCAL] foram executados em consonância com as exigências contratuais, estando em condições de recebimento provisório e parcial a partir desta data.`,
     '',
     'Saliente-se as disposições contidas no RILCC, em seu Art. 194, §1º, segundo o qual estabelece que o recebimento provisório ou definitivo não exclui a responsabilidade civil da empresa contratada, principalmente quanto à solidez e segurança da obra ou do serviço, nem ético-profissional pela perfeita execução nos limites estabelecidos pelo Código Civil Brasileiro e pelo contrato, sendo obrigada a reparar, corrigir, remover, reconstruir ou substituir, às suas expensas, no total ou em parte, o objeto do contrato em que se verificarem vícios, defeitos ou incorreções resultantes da execução ou de materiais empregados.',
+    '',
+    'Assinam este documento eletronicamente o gestor e fiscal do contrato:',
   ].join('\n');
 }
 
@@ -278,7 +215,7 @@ export default function RecebimentoPage() {
             </button>
           </div>
           <textarea
-            rows={10}
+            rows={12}
             value={observacoes}
             onChange={(e) => setObservacoes(e.target.value)}
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
@@ -493,7 +430,7 @@ export default function RecebimentoPage() {
               </label>
               <textarea
                 required
-                rows={6}
+                rows={8}
                 value={editObservacoes}
                 onChange={(e) => setEditObservacoes(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
