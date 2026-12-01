@@ -8,7 +8,6 @@ import { deviceStorage, extractLocalFileId, isLocalFileUrl } from '../../service
 import { gerarPdfRelatorioFotografico } from '../../services/pdfGenerator';
 import { useFiscalStore } from '../../store/useFiscalStore';
 import type { CategoriaFoto } from '../../types';
-import { formatDateBR } from '../../utils/engineering';
 
 const CATEGORIAS_FOTO: CategoriaFoto[] = [
   'FUNDAÇÃO',
@@ -22,7 +21,7 @@ const CATEGORIAS_FOTO: CategoriaFoto[] = [
 
 interface FotoUnificada {
   id: string;
-  sourceType: 'MEDICAO' | 'DIARIO';
+  sourceType: 'MEDICAO';
   sourceId: string;
   origem: string;
   contratoId: string;
@@ -36,8 +35,7 @@ interface FotoUnificada {
 }
 
 export default function Fotos() {
-  const { db, selectedContratoId, updateDiario, updateMedicao, addDiario, pushToast } =
-    useFiscalStore();
+  const { db, selectedContratoId, updateMedicao, pushToast } = useFiscalStore();
   const [categoriaFiltro, setCategoriaFiltro] = useState<'ALL' | string>('ALL');
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
@@ -50,6 +48,7 @@ export default function Fotos() {
   const getContratoNumero = (id: string) =>
     db.contratos.find((c) => c.id === id)?.numero ?? id;
 
+  // Mantém exclusivamente as fotos de comprovação de serviços/medições (sem fotos do RDO/ocorrências)
   for (const m of db.medicoes) {
     if (selectedContratoId !== 'ALL' && m.contratoId !== selectedContratoId) continue;
     for (const f of m.fotos) {
@@ -62,26 +61,6 @@ export default function Fotos() {
         contratoNumero: getContratoNumero(f.contratoId),
         categoria: f.categoria,
         descricao: f.observacao,
-        url: f.url,
-        latitude: f.latitude,
-        longitude: f.longitude,
-        dataHora: f.dataHora,
-      });
-    }
-  }
-
-  for (const d of db.diarios) {
-    if (selectedContratoId !== 'ALL' && d.contratoId !== selectedContratoId) continue;
-    for (const f of d.fotos) {
-      fotos.push({
-        id: f.id,
-        sourceType: 'DIARIO',
-        sourceId: d.id,
-        origem: `RDO ${formatDateBR(d.data)}`,
-        contratoId: f.contratoId,
-        contratoNumero: getContratoNumero(f.contratoId),
-        categoria: f.categoria,
-        descricao: f.descricao,
         url: f.url,
         latitude: f.latitude,
         longitude: f.longitude,
@@ -107,83 +86,47 @@ export default function Fotos() {
       selectedContratoId !== 'ALL' ? selectedContratoId : db.contratos[0]?.id;
     if (!alvoContratoId) return;
 
-    const rdoExistente = db.diarios.find((d) => d.contratoId === alvoContratoId);
-    if (rdoExistente) {
-      await updateDiario(rdoExistente.id, {
-        fotos: [
-          ...rdoExistente.fotos,
-          {
-            id: `fd-${Date.now()}`,
-            diarioId: rdoExistente.id,
-            contratoId: alvoContratoId,
-            url: payload.url,
-            descricao: payload.observacao,
-            categoria: payload.categoria,
-            latitude: payload.latitude,
-            longitude: payload.longitude,
-            dataHora: payload.dataHora,
-          },
-        ],
-      });
-    } else {
-      await addDiario({
-        contratoId: alvoContratoId,
-        data: new Date().toISOString().slice(0, 10),
-        clima: {
-          temperatura: 30,
-          umidade: 55,
-          chuva: false,
-          velocidadeVento: 12,
-          observacao: 'Registro de campo',
-        },
-        observacoes: 'RDO aberto via registro fotográfico georreferenciado.',
-        paralisado: false,
-        status: 'RASCUNHO',
-        efetivo: [],
-        equipamentos: [],
-        atividades: [],
-        ocorrencias: [],
-        fotos: [
-          {
-            id: `fd-${Date.now()}`,
-            diarioId: '',
-            contratoId: alvoContratoId,
-            url: payload.url,
-            descricao: payload.observacao,
-            categoria: payload.categoria,
-            latitude: payload.latitude,
-            longitude: payload.longitude,
-            dataHora: payload.dataHora,
-          },
-        ],
-        assinaturas: [],
-      });
+    const medExistente = db.medicoes.find((m) => m.contratoId === alvoContratoId);
+    if (!medExistente) {
+      pushToast(
+        'info',
+        'Foto salva no dispositivo. Vincule a uma medição do contrato para constar no Relatório Fotográfico.'
+      );
+      return;
     }
-    pushToast('success', 'Fotografia salva localmente no dispositivo e vinculada ao acervo.');
+
+    await updateMedicao(medExistente.id, {
+      fotos: [
+        ...medExistente.fotos,
+        {
+          id: `fm-${Date.now()}`,
+          medicaoId: medExistente.id,
+          contratoId: alvoContratoId,
+          url: payload.url,
+          observacao: payload.observacao,
+          categoria: payload.categoria,
+          latitude: payload.latitude,
+          longitude: payload.longitude,
+          dataHora: payload.dataHora,
+        },
+      ],
+    });
+    pushToast(
+      'success',
+      'Fotografia salva no dispositivo e vinculada ao Relatório Fotográfico (fora do RDO).'
+    );
   };
 
   const handleSaveEdit = async (foto: FotoUnificada) => {
-    if (foto.sourceType === 'MEDICAO') {
-      const med = db.medicoes.find((m) => m.id === foto.sourceId);
-      if (!med) return;
-      await updateMedicao(med.id, {
-        fotos: med.fotos.map((item) =>
-          item.id === foto.id
-            ? { ...item, categoria: eCategoria, observacao: eDesc.trim() }
-            : item
-        ),
-      });
-    } else {
-      const rdo = db.diarios.find((d) => d.id === foto.sourceId);
-      if (!rdo) return;
-      await updateDiario(rdo.id, {
-        fotos: rdo.fotos.map((item) =>
-          item.id === foto.id
-            ? { ...item, categoria: eCategoria, descricao: eDesc.trim() }
-            : item
-        ),
-      });
-    }
+    const med = db.medicoes.find((m) => m.id === foto.sourceId);
+    if (!med) return;
+    await updateMedicao(med.id, {
+      fotos: med.fotos.map((item) =>
+        item.id === foto.id
+          ? { ...item, categoria: eCategoria, observacao: eDesc.trim() }
+          : item
+      ),
+    });
     setEditingKey(null);
     pushToast('success', 'Fotografia atualizada.');
   };
@@ -196,22 +139,13 @@ export default function Fotos() {
         // ignore
       }
     }
-    if (foto.sourceType === 'MEDICAO') {
-      const med = db.medicoes.find((m) => m.id === foto.sourceId);
-      if (med) {
-        await updateMedicao(med.id, {
-          fotos: med.fotos.filter((item) => item.id !== foto.id),
-        });
-      }
-    } else {
-      const rdo = db.diarios.find((d) => d.id === foto.sourceId);
-      if (rdo) {
-        await updateDiario(rdo.id, {
-          fotos: rdo.fotos.filter((item) => item.id !== foto.id),
-        });
-      }
+    const med = db.medicoes.find((m) => m.id === foto.sourceId);
+    if (med) {
+      await updateMedicao(med.id, {
+        fotos: med.fotos.filter((item) => item.id !== foto.id),
+      });
     }
-    pushToast('info', 'Fotografia excluída do acervo.');
+    pushToast('info', 'Fotografia excluída do Relatório Fotográfico.');
   };
 
   const markers = fotosFiltradas.map((f) => ({
@@ -231,13 +165,18 @@ export default function Fotos() {
           ? db.contratos.find((c) => c.id === selectedContratoId)
           : undefined;
       await gerarPdfRelatorioFotografico({
-        titulo: 'RELATÓRIO FOTOGRÁFICO DE FISCALIZAÇÃO DE OBRAS',
+        titulo: 'RELATÓRIO FOTOGRÁFICO DE COMPROVAÇÃO DE SERVIÇOS',
         subtitulo: ctr
           ? `Contrato ${ctr.numero} · ${ctr.contratada} · Filtro: ${categoriaFiltro === 'ALL' ? 'Todas as categorias' : categoriaFiltro}`
           : `Consolidado de Contratos · Filtro: ${categoriaFiltro === 'ALL' ? 'Todas as categorias' : categoriaFiltro}`,
         config: db.configuracoes,
         resumoInfo: [
-          ['Escopo', ctr ? `Contrato ${ctr.numero} — ${ctr.objeto}` : `${db.contratos.length} contrato(s) fiscalizado(s)`],
+          [
+            'Escopo',
+            ctr
+              ? `Contrato ${ctr.numero} — ${ctr.objeto}`
+              : `${db.contratos.length} contrato(s) fiscalizado(s)`,
+          ],
           ['Categoria Filtrada', categoriaFiltro === 'ALL' ? 'Todas as etapas' : categoriaFiltro],
           ['Fiscal Responsável', `${db.configuracoes.fiscalPadrao} (${db.configuracoes.creaFiscal})`],
         ],
@@ -269,7 +208,7 @@ export default function Fotos() {
             Relatório Fotográfico
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Mapeamento espacial, histórico visual e emissão do relatório fotográfico georreferenciado.
+            Comprovação de serviços executados, mapeamento georreferenciado e emissão de relatório em PDF.
           </p>
         </div>
 
@@ -280,7 +219,11 @@ export default function Fotos() {
           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970] disabled:opacity-50 whitespace-nowrap shrink-0"
         >
           <FileDown className="w-4 h-4" />
-          <span>{gerandoPdf ? 'Gerando PDF...' : `Gerar Relatório Fotográfico (${fotosFiltradas.length})`}</span>
+          <span>
+            {gerandoPdf
+              ? 'Gerando PDF...'
+              : `Gerar Relatório Fotográfico (${fotosFiltradas.length})`}
+          </span>
         </button>
       </div>
 
@@ -325,7 +268,7 @@ export default function Fotos() {
 
       {fotosFiltradas.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-lg p-10 text-center text-sm text-slate-500">
-          Nenhuma foto encontrada para o filtro selecionado.
+          Nenhuma foto de comprovação de serviços encontrada para o filtro selecionado.
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
