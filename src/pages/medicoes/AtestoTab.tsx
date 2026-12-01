@@ -424,7 +424,7 @@ export default function AtestoTab({
       { atesto: dadosAtesto } as Partial<Medicao>,
       `Atesto de gestão e fiscalização salvo para Medição nº ${medicao.numero}.`
     );
-    pushToast('success', 'ATESTO salvo na medição.');
+    pushToast('success', 'Atesto salvo na medição.');
   };
 
   const handlePuxarAssinaturasVinculadas = async () => {
@@ -476,7 +476,7 @@ export default function AtestoTab({
                 COMPANHIA DE ÁGUAS E ESGOTOS DO RIO GRANDE DO NORTE — CAERN
               </div>
               <h3 className="text-base font-bold text-slate-900">
-                ATESTO - GESTÃO E FISCALIZAÇÃO
+                Atesto - Gestão e Fiscalização
               </h3>
               <p className="text-xs text-slate-500">
                 Contrato {contrato.numero} · Boletim nº {medicao.numero.toString().padStart(2, '0')}
@@ -625,13 +625,13 @@ export default function AtestoTab({
             type="submit"
             className="px-4 py-2 text-sm font-medium text-white bg-[#004A8F] rounded-md hover:bg-[#003970]"
           >
-            Salvar ATESTO
+            Salvar Atesto
           </button>
         </div>
       </form>
 
       <AssinaturasPanel
-        titulo="Signatários do ATESTO — Gestão e Fiscalização"
+        titulo="Signatários do Atesto — Gestão e Fiscalização"
         documentoRef={`ATESTO-${medicao.id}-${contrato.numero}`}
         assinaturas={assinaturasAtesto}
         presets={presetsAtesto}
