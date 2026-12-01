@@ -16,7 +16,10 @@ export default function App() {
   return (
     <BrowserRouter>
       <div className="min-h-screen flex bg-slate-50 text-slate-900">
-        <Sidebar mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} />
+        <Sidebar
+          mobileOpen={mobileOpen}
+          onCloseMobile={() => setMobileOpen(false)}
+        />
 
         <div className="flex-1 min-w-0 flex flex-col">
           <header className="h-14 lg:hidden bg-white border-b border-slate-200 px-4 flex items-center justify-between shrink-0">
@@ -40,7 +43,6 @@ export default function App() {
               <Route path="/medicoes/:id" element={<MedicaoDetalhe />} />
               <Route path="/diario" element={<Diario />} />
               <Route path="/fotos" element={<Fotos />} />
-
               <Route
                 path="/apostilamento"
                 element={<TermoFinanceiroPage tipo="APOSTILAMENTO" />}
@@ -53,7 +55,6 @@ export default function App() {
                 path="/reequilibrio"
                 element={<TermoFinanceiroPage tipo="REEQUILIBRIO" />}
               />
-
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>
