@@ -51,6 +51,9 @@ export interface RelatorioCompiladoMedicaoParams {
   aditivos?: Aditivo[];
   avaliacoes?: AvaliacaoDesempenho[];
   ncs?: NaoConformidade[];
+  diarios?: DiarioObra[];
+  processosGefispag?: ProcessoPagamentoGEFISPAG[];
+  recebimentos?: TermoRecebimento[];
   paralisacoes?: RegistroParalisacao[];
   destinatariosEmails: string[];
 }
@@ -2708,6 +2711,9 @@ export async function gerarPdfRelatorioCompiladoMedicao(
     aditivos = db.aditivos ?? [],
     avaliacoes = [],
     ncs = db.naoConformidades ?? [],
+    diarios = db.diarios ?? [],
+    processosGefispag = db.processosGefispag ?? [],
+    recebimentos = db.recebimentos ?? [],
     paralisacoes,
     destinatariosEmails,
   } = params;
@@ -2730,7 +2736,7 @@ export async function gerarPdfRelatorioCompiladoMedicao(
   let y = addHeader(
     doc,
     config,
-    `RELATÓRIO COMPILADO — MEDIÇÃO Nº ${numStr} (${medicao.competencia})`,
+    `RELATÓRIO ÚNICO COMPILADO — MEDIÇÃO Nº ${numStr} (${medicao.competencia})`,
     `Contrato ${contrato.numero} · ${formatarLinhaContratadaPdf(contrato.contratada, contrato.cnpj)} · Destinatários: ${destinatariosEmails.join(', ') || 'Não informados'}`
   );
 
@@ -2845,9 +2851,23 @@ export async function gerarPdfRelatorioCompiladoMedicao(
     y += boxParecerH + 7;
   }
 
-  const avaliacoesRelacionadas = avaliacoes.filter(
-    (av) => av.medicaoId === medicao.id || av.contratoId === contrato.id
+  const avaliacoesRelacionadas: AvaliacaoDesempenho[] = [
+    ...avaliacoes.filter(
+      (av) =>
+        av.medicaoId === medicao.id ||
+        (av as AvaliacaoDesempenho & { contratoId?: string }).contratoId === contrato.id
+    ),
+    ...(medicao.avaliacaoDesempenho ? [medicao.avaliacaoDesempenho] : []),
+  ].filter(
+    (av, index, arr) =>
+      arr.findIndex(
+        (item) =>
+          item.medicaoId === av.medicaoId &&
+          item.atualizadoEm === av.atualizadoEm &&
+          item.nma === av.nma
+      ) === index
   );
+
   if (avaliacoesRelacionadas.length > 0) {
     if (y > 235) {
       doc.addPage();
@@ -2863,11 +2883,134 @@ export async function gerarPdfRelatorioCompiladoMedicao(
       theme: 'striped',
       styles: { fontSize: 7.8, cellPadding: 2 },
       headStyles: { fillColor: [27, 54, 93], textColor: [255, 255, 255] },
-      head: [['Média Anterior', 'Descumpriu Cláusula', 'Observações']],
+      head: [['Atualizado em', 'NMA / MAA', 'Descumpriu Cláusula', 'Observações']],
       body: avaliacoesRelacionadas.map((av) => [
-        av.mediaAnterior !== null ? formatNumberBR(av.mediaAnterior) : '—',
+        av.atualizadoEm ? formatDateBR(av.atualizadoEm) : '—',
+        `${formatNumberBR(av.nma)} / ${formatNumberBR(av.maa)}`,
         av.descumpriuClausula ? 'Sim' : 'Não',
         av.observacoes || '—',
+      ]),
+    });
+
+    y = getLastTableY(doc, y + 22) + 7;
+  }
+
+  const diariosContrato = diarios
+    .filter((d) => d.contratoId === contrato.id)
+    .sort((a, b) => (a.data || '').localeCompare(b.data || ''));
+
+  if (diariosContrato.length > 0) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 74, 143);
+    doc.text(`5. Diários de Obra (RDOs) do Contrato (${diariosContrato.length})`, 14, y);
+
+    autoTable(doc, {
+      startY: y + 3,
+      theme: 'striped',
+      styles: { fontSize: 7.8, cellPadding: 2 },
+      headStyles: { fillColor: [0, 74, 143], textColor: [255, 255, 255] },
+      head: [['Data RDO', 'Status', 'Paralisado', 'Atividades / Relato']],
+      body: diariosContrato.map((d) => {
+        const resumoAtividades =
+          d.atividades.length > 0
+            ? d.atividades.map((a) => `${a.descricao} (${a.percentual}%)`).join('; ')
+            : d.observacoes || '—';
+        return [
+          formatDateBR(d.data),
+          d.status,
+          d.paralisado ? 'Sim' : 'Não',
+          resumoAtividades,
+        ];
+      }),
+    });
+
+    y = getLastTableY(doc, y + 22) + 7;
+  }
+
+  const ncsContrato = ncs.filter((n) => n.contratoId === contrato.id);
+  if (ncsContrato.length > 0) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 74, 143);
+    doc.text(`6. Não Conformidades do Contrato (${ncsContrato.length})`, 14, y);
+
+    autoTable(doc, {
+      startY: y + 3,
+      theme: 'striped',
+      styles: { fontSize: 7.8, cellPadding: 2 },
+      headStyles: { fillColor: [185, 28, 28], textColor: [255, 255, 255] },
+      head: [['Código', 'Título / Descrição', 'Gravidade', 'Prazo', 'Status']],
+      body: ncsContrato.map((n) => [
+        n.codigo,
+        `${n.titulo}${n.descricao ? ` — ${n.descricao}` : ''}`,
+        n.gravidade,
+        formatDateBR(n.dataLimite),
+        n.status,
+      ]),
+    });
+
+    y = getLastTableY(doc, y + 22) + 7;
+  }
+
+  const processosContrato = processosGefispag.filter((p) => p.contratoId === contrato.id);
+  if (processosContrato.length > 0) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 74, 143);
+    doc.text(`7. Processos GEFISPAG do Contrato (${processosContrato.length})`, 14, y);
+
+    autoTable(doc, {
+      startY: y + 3,
+      theme: 'grid',
+      styles: { fontSize: 7.8, cellPadding: 2 },
+      headStyles: { fillColor: [0, 137, 123], textColor: [255, 255, 255] },
+      head: [['Processo / NF', 'Competência', 'Bruto / Líquido', 'Etapa']],
+      body: processosContrato.map((p) => [
+        `${p.numeroProcesso} · NF ${p.notaFiscal}`,
+        p.competencia,
+        `${formatCurrencyBR(p.valorBruto)} / ${formatCurrencyBR(p.valorLiquido)}`,
+        p.statusWorkflow,
+      ]),
+    });
+
+    y = getLastTableY(doc, y + 22) + 7;
+  }
+
+  const termosContrato = recebimentos.filter((t) => t.contratoId === contrato.id);
+  if (termosContrato.length > 0) {
+    if (y > 235) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 74, 143);
+    doc.text(`8. Termos de Recebimento do Contrato (${termosContrato.length})`, 14, y);
+
+    autoTable(doc, {
+      startY: y + 3,
+      theme: 'striped',
+      styles: { fontSize: 7.8, cellPadding: 2 },
+      headStyles: { fillColor: [27, 54, 93], textColor: [255, 255, 255] },
+      head: [['Número / Tipo', 'Emissão', 'Responsáveis', 'Status / Observações']],
+      body: termosContrato.map((t) => [
+        `${t.numero} (${t.tipo === 'PROVISORIO' ? 'Provisório' : 'Definitivo'})`,
+        formatDateBR(t.dataEmissao),
+        `Fiscal: ${t.fiscalResponsavel} · Gestor: ${t.gestorResponsavel}`,
+        `${t.status}${t.observacoes ? ` — ${t.observacoes}` : ''}`,
       ]),
     });
 
@@ -2889,7 +3032,7 @@ export async function gerarPdfRelatorioCompiladoMedicao(
       `${ev.tipo === 'PARALISACAO' ? 'Paralisação' : 'Reinício'} — ${ev.motivo || 'Sem motivo informado'}`,
     ]);
   }
-  for (const nc of ncs.filter((n) => n.contratoId === contrato.id)) {
+  for (const nc of ncsContrato) {
     for (const h of nc.historico ?? []) {
       linhasHistorico.push([
         formatDateBR(h.data),
@@ -2907,7 +3050,7 @@ export async function gerarPdfRelatorioCompiladoMedicao(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
     doc.setTextColor(0, 74, 143);
-    doc.text('5. Histórico de Tramitação e Ocorrências', 14, y);
+    doc.text('9. Histórico de Tramitação e Ocorrências', 14, y);
 
     autoTable(doc, {
       startY: y + 3,
@@ -2940,7 +3083,7 @@ export async function gerarPdfRelatorioCompiladoMedicao(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
     doc.setTextColor(0, 74, 143);
-    doc.text('6. Registros de Auditoria Administrativa', 14, y);
+    doc.text('10. Registros de Auditoria Administrativa', 14, y);
 
     autoTable(doc, {
       startY: y + 3,
@@ -2970,7 +3113,7 @@ export async function gerarPdfRelatorioCompiladoMedicao(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(0, 74, 143);
-  doc.text('7. Observações do Contrato', 14, y);
+  doc.text('11. Observações do Contrato', 14, y);
   y += 4;
 
   const alturaObs = calcularAlturaParagrafosJustificados(doc, obsContrato, 176, 4.2);
@@ -2984,22 +3127,42 @@ export async function gerarPdfRelatorioCompiladoMedicao(
   desenharParagrafosJustificados(doc, obsContrato, 17, y + 6, 176, 4.2);
   y += boxObsH;
 
-  if (medicao.fotos.length > 0) {
-    y = await drawFotosBlock(
-      doc,
-      y,
-      medicao.fotos.map((f) => ({
+  const fotosCompiladas: FotoPdfItem[] = [
+    ...(Array.isArray(medicao.fotos) ? medicao.fotos : []).map((f) => ({
+      id: f.id,
+      url: f.url,
+      categoria: f.categoria,
+      descricao: f.observacao,
+      dataHora: f.dataHora,
+      latitude: f.latitude,
+      longitude: f.longitude,
+      origem: `Medição Nº ${numStr}`,
+      contratoNumero: contrato.numero,
+    })),
+    ...diariosContrato.flatMap((d) =>
+      (Array.isArray(d.fotos) ? d.fotos : []).map((f) => ({
         id: f.id,
         url: f.url,
         categoria: f.categoria,
-        descricao: f.observacao,
+        descricao: f.descricao,
         dataHora: f.dataHora,
         latitude: f.latitude,
         longitude: f.longitude,
-        origem: `Medição Nº ${numStr}`,
+        origem: `RDO ${formatDateBR(d.data)}`,
         contratoNumero: contrato.numero,
-      })),
-      '8. REGISTRO FOTOGRÁFICO DA MEDIÇÃO'
+      }))
+    ),
+    ...ncsContrato.flatMap((ncItem) => extrairFotosEvidenciaNc(ncItem, contrato)),
+  ];
+
+  if (fotosCompiladas.length > 0) {
+    y = await drawMapaPontosGpsBlock(doc, y, fotosCompiladas, 256);
+    y = await drawFotosBlock(
+      doc,
+      y,
+      fotosCompiladas,
+      '12. REGISTRO FOTOGRÁFICO CONSOLIDADO (MEDIÇÃO, RDOs E NCs)',
+      256
     );
   }
 
