@@ -31,19 +31,19 @@ const METADADOS_TERMO: Record<
     titulo: 'Apostilamento Contratual',
     subtitulo:
       'Registro de reajustes previstos em contrato, atualizações de dotação ou alterações administrativas sem aditamento.',
-    fundamentacaoPadrao: 'Art. 136 da Lei 14.133/2021 / RILCC',
+    fundamentacaoPadrao: 'Lei nº 13.303/2016 (Lei das Estatais) / RILCC',
   },
   REPACTUACAO: {
     titulo: 'Repactuação Contratual',
     subtitulo:
       'Análise de variação de custos de mão de obra e insumos decorrentes de acordo, convenção ou dissídio coletivo.',
-    fundamentacaoPadrao: 'Art. 135 da Lei 14.133/2021 / RILCC',
+    fundamentacaoPadrao: 'Lei nº 13.303/2016 (Lei das Estatais) / RILCC',
   },
   REEQUILIBRIO: {
     titulo: 'Reequilíbrio Econômico-Financeiro',
     subtitulo:
       'Apuração de fatos imprevisíveis ou de força maior com impacto extraordinário na equação econômico-financeira.',
-    fundamentacaoPadrao: 'Art. 124, II, "d" da Lei 14.133/2021 / RILCC',
+    fundamentacaoPadrao: 'Lei nº 13.303/2016 (Lei das Estatais) / RILCC',
   },
 };
 
